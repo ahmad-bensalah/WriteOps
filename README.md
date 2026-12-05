@@ -22,6 +22,14 @@ Article bodies are fetched only for allowlisted institutional hosts, after robot
 `fetch_status`/`fetch_error`. A record that cannot be serialized is quarantined on the single
 `dlq` topic; `make dlq` reports the quarantined counts and records without consuming them.
 
+`make seed` publishes deterministic demo feedback and quality metrics from the articles already
+in Kafka (clearly marked as not human labels). `make silver-feedback` normalises them into
+`silver.feedback`; `make gold` builds `gold.correction_training_set` and `gold.llm_eval_set`
+with an article-level time split and a recorded judge configuration; `make gold-metrics` builds
+the daily quality and hourly trend marts. `make gold-loop` runs seed → silver → gold → marts.
+`make maintain` compacts Iceberg files and expires snapshots older than
+`ICEBERG_RETENTION_DAYS` (default 7); `cron/` holds the scheduled wrapper.
+
 ## Constraints
 
 - One engine resident: Flink (bronze). Spark runs on-demand.

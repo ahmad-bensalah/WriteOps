@@ -1,20 +1,16 @@
 # PROGRESS.md — team1-data
 
 **Updated:** 2026-12-05
-**Phase:** 2 — complete; Phase 3 next
-**Status:** Phase 1 exit gate green from a clean state, and Phase 2 is now closed from a clean
-state too (`make reset` + `make demo-skeleton` → 20 news events / 20 silver rows plus 10 press
-releases / 10 unique in bronze; a replayed poll added press rows but no new identities;
-`make dlq` reported zero). Phase 2 tasks 1–8 are done: `ingest/gdelt_doc.py` fetches DOC 2.0
-windows with 5 s exponential backoff and a non-zero exit on persistent 429 (the live API is
-still throttled from this VM's shared NAT, so parsing is proven with mock transports);
-`ingest/fulltext.py` enriches allowlisted institutional pages with robots checks, an EC
-document-API adapter, and metadata-only degradation; `schemas/avro/` carries the envelope plus
-typed contracts for the five named events, gated by a BACKWARD compatibility check; the EC
-adapter emits `press-release.received` into `bronze.press_releases_raw` beside gov.uk's news
-events from one Flink job; the single `dlq` is fed automatically on schema failure and read by
-`make dlq`; checkpoints are durable in MinIO with RocksDB incremental state; and the
-TaskManager kill/restore drill consumed the outage-window events once each (T1-AC2).
+**Phase:** 3 — complete; Phase 4 next
+**Status:** Both dataset tables are live and proven reproducible: `gold.correction_training_set`
+holds 14 train rows and `gold.llm_eval_set` holds 6 eval rows from a 2026-11-15 cutoff, with
+zero article overlap and `max(train.created_at) < min(eval.created_at)`. Two consecutive runs
+returned identical counts, and `VERSION AS OF` a recorded snapshot reproduces the training
+dataset exactly. The quality and trend marts are populated (20 daily rows, 9 hourly rows) and
+idempotent; Iceberg compaction plus snapshot expiry runs through `make maintain` and a locked
+cron wrapper. Because no Team 2/3 annotation UI exists, the rows come from a deterministic seed
+tool that marks every label as non-human and exercises the same event contracts a real UI will
+use. Phase 2 remains closed from a clean state, including the TaskManager restart drill.
 
 ## Current state
 
@@ -36,18 +32,23 @@ TaskManager kill/restore drill consumed the outage-window events once each (T1-A
   for allowlisted hosts after a robots check; EC detail pages are read through the Press
   Corner document API because the page is a JS shell. Every fetch failure is recorded as
   `fetch_status`/`fetch_error` and leaves a metadata-only row.
-- Streaming: `flink/jobs/bronze_writer/bronze_writer.sql` runs on the resident cluster,
-  consumes `news.article.ingested` and `press-release.received` from earliest in one
-  statement set, checkpoints every 10 s to `s3://warehouse/flink-checkpoints` with the
-  RocksDB incremental backend, and appends to `iceberg.bronze.news_articles_raw` (payload
-  string) and `iceberg.bronze.press_releases_raw` (typed ROW payload, format v2). Iceberg
-  commits on checkpoint boundaries; `make bronze` waits for the first completed checkpoint.
-- Batch: `spark/jobs/silver_articles.py` parses the bronze payload, keeps the newest row per
-  `event_id`, and MERGEs into `iceberg.silver.news_articles` (partitioned by event day).
-- End-to-end: `make run` = ingest → bronze → silver; `make demo-skeleton` = `make up` + run.
-  Latest evidence from the clean-state gate: silver 20 rows / 20 unique; bronze 20 news rows
-  / 20 unique plus 20 press-release rows / 10 unique after one replay; `make dlq` reported
-  zero quarantined records (T1-AC1 dedup, T1-AC2 restart).
+- Streaming: `flink/jobs/bronze_writer/bronze_writer.sql` runs on the resident cluster and, in
+  one statement set, consumes `news.article.ingested`, `press-release.received`,
+  `feedback.received`, and `quality.metric.calculated` from earliest. It checkpoints every
+  10 s to `s3://warehouse/flink-checkpoints` with the RocksDB incremental backend and appends
+  to four bronze tables: news (payload string), press releases, feedback, and quality metrics
+  (typed ROW payloads, format v2). Iceberg commits on checkpoint boundaries; `make bronze`
+  waits for the first completed checkpoint.
+- Batch: `silver_articles.py` and `silver_feedback.py` deduplicate by their event key and MERGE
+  into `silver.news_articles` and `silver.feedback`. `gold_datasets.py` applies an
+  article-level time split, writes the two datasets plus `gold.dataset_manifests`, and asserts
+  disjointness; `gold_metrics.py` writes `gold.article_quality_daily` and
+  `gold.topic_trends_hourly`.
+- End-to-end: `make run` = ingest → bronze → silver; `make demo-skeleton` = `make up` + run;
+  `make seed` → `silver-feedback` → `gold` → `gold-metrics` builds the loop tables from a
+  deterministic demo seed. Latest evidence: silver news 20/20, silver feedback 20/20, gold
+  train 14 / eval 6, quality daily 20, trends 9; replay stable; `make dlq` reported zero
+  quarantined records (T1-AC1 dedup, T1-AC2 restart).
 - Failure path: a schema/serialization failure is published to `dlq` with the original event
   and the error, the run still exits non-zero, and `make dlq` prints counts by source/error
   through a throwaway consumer group.
@@ -56,7 +57,7 @@ TaskManager kill/restore drill consumed the outage-window events once each (T1-A
   (`make ingest-gdelt`, 5 s exponential backoff, non-zero exit after four 429s).
 - Postgres databases: `writeops_app` (application), `iceberg_catalog` (Iceberg JDBC metadata).
 - Redpanda topics: `news.article.ingested`, `press-release.received`, `feedback.received`,
-  `article.reviewed` (3 partitions each), `dlq` (1 partition).
+  `article.reviewed`, `quality.metric.calculated` (3 partitions each), `dlq` (1 partition).
 - Smoke pins: Iceberg 1.7.2, Flink 1.20.5, Spark 3.5.10, Hadoop client 3.3.6; runtime jars
   verified by SHA256 in `deploy/jars/SHA256SUMS` (jars themselves gitignored).
 - `make smoke` green: `SMOKE_OK:1` from Flink, `1  smoke-event-1` from Spark; both targets
@@ -92,6 +93,12 @@ TaskManager kill/restore drill consumed the outage-window events once each (T1-A
 | 2026-12-05 | Full text fetched only for an institutional allowlist, after robots, with an EC document-API adapter | Fetch any article URL; store the RSS description as body; rely on trafilatura alone for EC pages | Publisher bodies are not licensed for storage or training, so only trusted hosts may be fetched; robots is respected but is not treated as a licence. EC detail pages are an Angular shell with no article HTML, so the Press Corner `api/documents` endpoint is the only reliable source of that text | 2 |
 | 2026-12-05 | Publish contracts for the five named events; keep `news.article.ingested`'s JSON payload; reserve the other seven | Invent twelve event names now; migrate the shipped event to a typed payload; envelope via Schema Registry references | Only five events are named anywhere in PLAN or the cross-team section; inventing seven would be an unrequested contract. The new events had no wire data, so typed payloads are free; migrating the shipped one forces a bronze/silver migration with no Phase 2 exit benefit. Repeating the envelope and checking it is simpler than registry references | 2 |
 | 2026-12-05 | EC press releases emit `press-release.received` with a typed payload; gov.uk stays on the news event; one Flink statement set lands both | Map every feed to the news event; give every feed its own topic and job; convert bronze payloads to JSON strings | The EC feed *is* a press-release service and the typed schema already exists; splitting by event family exercises two contracts end to end without changing the Phase 1 article contract. One statement set keeps the one-job rule and one checkpoint cycle. A struct payload proves the schema survives landing; stringifying it would discard that proof | 2 |
+| 2026-12-05 | Demo feedback and quality metrics come from a deterministic seed tool marked non-human | Build a minimal review UI in Team 1; ship gold empty until Team 2/3 lands | PLAN makes a review path a hard dependency for non-empty gold, while the UI has no owner in this phase. The seed uses the real event contracts, so replacing it changes the producer, not the tables. `reviewer_id="seed"` and the comment keep the labels from being mistaken for human judgements | 3 |
+| 2026-12-05 | Article-level split: train when the article's newest feedback is <= cutoff, eval when its oldest is > cutoff, excluded when it spans | Row-level split; assign spanning articles to train; drop the split column | A row-level split leaks one article across both sides. Assigning a spanning article to either side is arbitrary; excluding it keeps the time disjointness cheap to assert and impossible to misread. The job asserts both conditions and records the excluded count | 3 |
+| 2026-12-05 | Dataset snapshot ids live in `gold.dataset_manifests`, not in a dataset column | Add `snapshot_id` to every row; compute the id before the write | The snapshot id exists only after the MERGE commits, so a row column cannot carry its own write's id. A manifest row per dataset/run is the reproducible handle: `VERSION AS OF <id>` selects exactly that dataset | 3 |
+| 2026-12-05 | Judge configuration is pinned on every eval row; cost is a recorded token estimate | Leave the judge implicit; record cost in an external ledger | A different model or temperature is a different experiment, so the eval set must carry them. The token estimate (characters/4 × price) is auditable in the same row and clearly not a billed amount | 3 |
+| 2026-12-05 | Quality/trend marts are MERGEs partitioned by day; stale source rows are deleted first | Append-only aggregates; full partition overwrite | MERGE keeps reruns idempotent without rewriting whole partitions. The delete is required because MERGE ignores rows no longer present in the source, and a timestamp bug otherwise leaves stale aggregates forever | 3 |
+| 2026-12-05 | Iceberg maintenance runs as `make maintain` from a locked cron wrapper | Airflow DAG; manual runs only | PLAN names host cron/systemd for Team 1. A non-blocking flock keeps a slow compaction from overlapping the next tick, and retention is an env var | 3 |
 
 ## Open risks / blockers
 
@@ -103,22 +110,26 @@ TaskManager kill/restore drill consumed the outage-window events once each (T1-A
 - Flink detects a dead TaskManager slowly (the job still read RUNNING ~25 s after `docker
   kill`); the restore drill succeeds, but the demo should allow a checkpoint interval plus
   heartbeat timeout before declaring recovery.
-- `make seed` and `make test-integration` are still absent from the §13 command contract.
+- The demo labels are non-human (`reviewer_id="seed"`); they exercise the pipeline and must
+  not be used to benchmark a model. Real labels need the Team 2/3 review path.
+- The gold split is 14/6 from 20 seeded articles; it proves the mechanism, not statistical
+  power. `article.reviewed` has a contract but no producer yet.
+- `make test-integration` is still absent from the §13 command contract; `make seed` now exists.
 - Grafana panel deferred to Phase 4 (see decision log).
 - GDELT DOC 2.0 is throttled per source IP and this VM's shared NAT already returns 429;
   raw 15-minute file pulls are healthy and are the Phase 2 backbone.
 - Full-text extraction is host-specific: EC needs the document API, gov.uk works with
-  trafilatura, and any new source must be checked before it joins the allowlist. Silver rows
-  written before the schema migration carry `NULL` content until their next replay.
-- Gold tables require a correction-capture contract with Team 2/3; no annotation UI yet.
+  trafilatura, and any new source must be checked before it joins the allowlist.
+- Bronze is at-least-once; the quality daily mart deduplicates on `(event_date, article_id)`
+  rather than on `metric_id`, so two metrics for one article on one day are intentionally
+  averaged together.
 
 ## Next action
 
-Phase 2 is closed from a clean state (`make reset` + `make demo-skeleton` → 20 news / 10
-press events, replay stable, DLQ empty). Start Phase 3: silver/gold correction tables from
-PLAN — `gold.correction_training_set` and `gold.llm_eval_set` with a time-ordered split
-(train ≤ T, eval > T), article-level grouping, pinned snapshot and recorded cost, plus the
-quality-metric and review events (`feedback.received`, `article.reviewed`,
-`quality_metric_calculated`). `make seed` and `make test-integration` remain open §13 gaps.
-The seven unnamed event contracts stay reserved until Team 2/3 name them. See
-docs/event-contracts.md and notes/2026-12-05-phase-2-hardening.md.
+Phase 3 is complete: the gold datasets, the two marts, and maintenance are live and proven
+idempotent and time-travel reproducible. Start Phase 4 — exactly two Great Expectations suites
+(bronze envelope/schema validity and gold split/leakage invariants such as no future rows in
+train and no null snapshot), contract tests for the §13 command interface, and the
+observability layer (freshness alert if no ingest for > 35 min, consumer lag, DLQ counts).
+Close the remaining command-contract gap with `make test-integration`. See
+notes/2026-12-05-phase-3-gold-datasets.md.
