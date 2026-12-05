@@ -9,8 +9,8 @@ Ingestion -> Redpanda (Avro) -> Flink (one bronze writer) -> MinIO + Iceberg -> 
     cp .env.example .env
     uv sync          # create .venv with Python 3.11 (uv-managed)
     make hooks       # enable the tracked git hooks
-    make up          # redpanda + minio + postgres
-    make buckets     # create s3://warehouse and s3://landing
+    make up          # stack + buckets + topics + iceberg_catalog
+    make smoke       # Flink -> Iceberg bronze, Spark bronze -> silver
     make ps
 
 ## Constraints
@@ -18,7 +18,6 @@ Ingestion -> Redpanda (Avro) -> Flink (one bronze writer) -> MinIO + Iceberg -> 
 - One engine resident: Flink (bronze). Spark runs on-demand.
 - No k3d for Team 1 (deferred to Team 4).
 - Resident budget ~5 GB; peak with Spark ~7-8 GB.
-- Pin the working version matrix here once Phase 0 is green.
 
 ## Environment gotcha
 
@@ -33,10 +32,3 @@ Ingestion -> Redpanda (Avro) -> Flink (one bronze writer) -> MinIO + Iceberg -> 
 - spark/jobs/ — silver/gold batch
 - quality/gx/ — 2 Great Expectations suites
 - cron/ — host cron / systemd timers
-
-## Phase status
-
-- [x] Docker installed on VM
-- [x] Redpanda + MinIO + Postgres up
-- [ ] Phase 0: version-matrix smoke test
-- [ ] Phase 1: walking skeleton

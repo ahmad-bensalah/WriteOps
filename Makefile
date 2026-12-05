@@ -1,10 +1,30 @@
 SHELL := /bin/bash
 COMPOSE := docker compose -f deploy/compose/docker-compose.yml --env-file .env
 
-.PHONY: up down logs ps buckets smoke reset hooks lint test verify
+-include .env
+MINIO_ROOT_USER ?= admin
+MINIO_ROOT_PASSWORD ?= password123
+POSTGRES_USER ?= writeops
+POSTGRES_PASSWORD ?= writeops
+POSTGRES_DB ?= writeops_app
+export MINIO_ROOT_USER MINIO_ROOT_PASSWORD POSTGRES_USER POSTGRES_PASSWORD POSTGRES_DB
+
+JARS_DIR := deploy/jars
+ICEBERG_VERSION := 1.7.2
+FLINK_IMAGE := flink:1.20.5-scala_2.12-java17
+SPARK_IMAGE := apache/spark:3.5.10-java17
+COMPOSE_NETWORK := team1-data_default
+FLINK_RUNTIME_JAR := $(JARS_DIR)/iceberg-flink-runtime-1.20-$(ICEBERG_VERSION).jar
+AWS_JAR := $(JARS_DIR)/iceberg-aws-bundle-$(ICEBERG_VERSION).jar
+SPARK_RUNTIME_JAR := $(JARS_DIR)/iceberg-spark-runtime-3.5_2.12-$(ICEBERG_VERSION).jar
+
+.PHONY: up down logs ps init buckets catalog-db topics jars smoke smoke-flink smoke-spark reset hooks lint test verify
 
 up:
-	$(COMPOSE) up -d
+	$(COMPOSE) up -d --wait --wait-timeout 90
+	$(MAKE) init
+
+init: catalog-db buckets topics
 
 down:
 	$(COMPOSE) down
@@ -19,11 +39,72 @@ ps:
 	$(COMPOSE) ps
 
 buckets:
-	docker exec team1-data-minio-1 mc alias set local http://localhost:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD"
-	docker exec team1-data-minio-1 mc mb -p local/warehouse local/landing || true
+	docker exec team1-data-minio-1 mc alias set local http://localhost:9000 "$(MINIO_ROOT_USER)" "$(MINIO_ROOT_PASSWORD)"
+	docker exec team1-data-minio-1 mc mb --ignore-existing local/warehouse local/landing
+	docker exec team1-data-minio-1 mc ls local
 
-smoke:
-	@echo "Phase 0 smoke: see notes/2026-12-05-phase-0-bootstrap.md (version matrix not yet proven)"
+catalog-db:
+	@docker exec team1-data-postgres-1 psql -U "$(POSTGRES_USER)" -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname = 'iceberg_catalog'" | grep -q 1 \
+		|| docker exec team1-data-postgres-1 psql -U "$(POSTGRES_USER)" -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE iceberg_catalog"
+
+topics:
+	@existing="$$(docker exec team1-data-redpanda-1 rpk topic list --format text | awk 'NR>1 {print $$1}')"; \
+	for spec in news.article.ingested:3 press-release.received:3 feedback.received:3 article.reviewed:3 dlq:1; do \
+		name="$${spec%%:*}"; parts="$${spec##*:}"; \
+		if grep -qx "$$name" <<<"$$existing"; then \
+			echo "topic $$name exists"; \
+		else \
+			docker exec team1-data-redpanda-1 rpk topic create "$$name" -p "$$parts" -r 1 >/dev/null; \
+			echo "topic $$name created"; \
+		fi; \
+	done
+	@docker exec team1-data-redpanda-1 rpk topic list
+
+smoke: jars smoke-flink smoke-spark
+
+smoke-flink: jars
+	@sed 's|__S3_ENDPOINT__|http://minio:9000|g' smoke/flink_smoke.sql > $(JARS_DIR)/.smoke-flink.sql
+	@chmod 644 $(JARS_DIR)/.smoke-flink.sql
+	docker run --rm --network $(COMPOSE_NETWORK) \
+		-e AWS_REGION=us-east-1 \
+		-e AWS_ACCESS_KEY_ID="$(MINIO_ROOT_USER)" \
+		-e AWS_SECRET_ACCESS_KEY="$(MINIO_ROOT_PASSWORD)" \
+		-v "$(CURDIR)/$(FLINK_RUNTIME_JAR):/opt/flink/lib/iceberg-flink-runtime.jar:ro" \
+		-v "$(CURDIR)/$(AWS_JAR):/opt/flink/lib/iceberg-aws-bundle.jar:ro" \
+		-v "$(CURDIR)/$(JARS_DIR)/.smoke-flink.sql:/smoke.sql:ro" \
+		$(FLINK_IMAGE) /opt/flink/bin/sql-client.sh -f /smoke.sql
+
+smoke-spark: jars
+	docker run --rm --network $(COMPOSE_NETWORK) \
+		-e AWS_REGION=us-east-1 \
+		-e AWS_ACCESS_KEY_ID="$(MINIO_ROOT_USER)" \
+		-e AWS_SECRET_ACCESS_KEY="$(MINIO_ROOT_PASSWORD)" \
+		-v "$(CURDIR)/$(SPARK_RUNTIME_JAR):/opt/spark/jars/iceberg-spark-runtime.jar:ro" \
+		-v "$(CURDIR)/$(AWS_JAR):/opt/spark/jars/iceberg-aws-bundle.jar:ro" \
+		-v "$(CURDIR)/smoke/spark_smoke.sql:/smoke.sql:ro" \
+		$(SPARK_IMAGE) /opt/spark/bin/spark-sql \
+			--master local[1] \
+			--conf spark.ui.enabled=false \
+			--conf spark.sql.extensions=org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions \
+			--conf spark.sql.catalog.iceberg=org.apache.iceberg.spark.SparkCatalog \
+			--conf spark.sql.catalog.iceberg.type=rest \
+			--conf spark.sql.catalog.iceberg.uri=http://iceberg-rest:8181 \
+			--conf spark.sql.catalog.iceberg.io-impl=org.apache.iceberg.aws.s3.S3FileIO \
+			--conf spark.sql.catalog.iceberg.s3.endpoint=http://minio:9000 \
+			--conf spark.sql.catalog.iceberg.s3.path-style-access=true \
+			-f /smoke.sql
+
+jars:
+	@mkdir -p $(JARS_DIR)
+	@for jar in iceberg-flink-runtime-1.20-$(ICEBERG_VERSION).jar iceberg-aws-bundle-$(ICEBERG_VERSION).jar iceberg-spark-runtime-3.5_2.12-$(ICEBERG_VERSION).jar; do \
+		if [ ! -s "$(JARS_DIR)/$$jar" ]; then \
+			dir="$${jar%-$(ICEBERG_VERSION).jar}"; \
+			echo "downloading $$jar"; \
+			curl -fsSL --retry 3 -o "$(JARS_DIR)/$$jar" \
+				"https://repo1.maven.org/maven2/org/apache/iceberg/$$dir/$(ICEBERG_VERSION)/$$jar"; \
+		fi; \
+	done
+	@cd $(JARS_DIR) && sha256sum -c SHA256SUMS
 
 hooks:
 	git config core.hooksPath .githooks
