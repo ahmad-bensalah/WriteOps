@@ -1,10 +1,11 @@
 # PROGRESS.md — team1-data
 
 **Updated:** 2026-12-05
-**Phase:** 2 — Bronze streaming path hardening (Phase 1 exit gate green from empty state)
-**Status:** Phase 1 complete from a clean state. `make reset` + `make demo-skeleton` rebuilt
-the stack and produced 30 silver rows / 30 unique event_ids from 30 ingested feed entries.
-Phase 2 has not started.
+**Phase:** 2 — Bronze streaming path hardening (in progress)
+**Status:** Phase 1 exit gate green from a clean state (`make reset` + `make demo-skeleton`
+→ 30 silver rows). Phase 2 task 1 is done: `ingest/gdelt_doc.py` fetches DOC 2.0 windows
+with 5 s exponential backoff and a non-zero exit on persistent 429; the live API is still
+throttled from this VM's shared NAT, so parsing is proven with mock transports.
 
 ## Current state
 
@@ -32,7 +33,8 @@ Phase 2 has not started.
   Latest evidence: silver 30 rows / 30 unique; bronze 166 append-only rows / 30 unique after
   repeated polls (T1-AC1 dedup).
 - Data sources: Phase 1 uses licence-clean institutional feeds (notes/2026-12-05-datasource-candidates.md);
-  GDELT raw 15-minute files are the Phase 2 backbone, DOC 2.0 only with backoff.
+  GDELT raw 15-minute files are the Phase 2 backbone, DOC 2.0 only with backoff
+  (`make ingest-gdelt`, 5 s exponential backoff, non-zero exit after four 429s).
 - Postgres databases: `writeops_app` (application), `iceberg_catalog` (Iceberg JDBC metadata).
 - Redpanda topics: `news.article.ingested`, `press-release.received`, `feedback.received`,
   `article.reviewed` (3 partitions each), `dlq` (1 partition).
@@ -65,6 +67,7 @@ Phase 2 has not started.
 | 2026-12-05 | Avro `event_time`/`ingested_at` as plain `long` epoch millis | `timestamp-millis` logical type | Flink 1.20 avro-confluent fails with "Unsupported to derive Schema for type: TIMESTAMP_LTZ(3)" when the table declares a timestamp; BIGINT is the portable boundary, converted in silver | 1 |
 | 2026-12-05 | Checkpoints stored in JobManager memory (10 s interval) | MinIO/S3 durable checkpoints now | Phase 1 only needs commits to happen; durable state and restore drills are Phase 2 work (T1-AC2). Bronze is at-least-once and silver deduplicates, so a lost checkpoint cannot corrupt silver | 1-2 |
 | 2026-12-05 | Grafana bronze-count panel deferred to Phase 4 | Add Prometheus + Grafana in Phase 1; expose a bespoke metrics table | No Iceberg query datasource exists in the stack, and PLAN line 71 rejects an always-on monitoring stack. Phase 4 already owns Prometheus/Grafana with freshness, lag and DLQ metrics. Counts are printed by the pipeline and queryable with Spark | 1, 4 |
+| 2026-12-05 | GDELT DOC adapter backs off 5 s × 2 and fails the run after 4 attempts | Retry forever; treat 429 as an empty window; use a persistent cursor | The limit is per source IP and shared-NAT 429s are routine; failing loudly lets the scheduler retry the same window, and URL-derived identity makes re-fetching replay-safe. A cursor could skip data when a fetch fails | 2 |
 
 ## Open risks / blockers
 
@@ -81,8 +84,7 @@ Phase 2 has not started.
 
 ## Next action
 
-Phase 2 (bronze hardening): add `ingest/gdelt_doc.py` with quota-aware backoff and the raw
-15-minute GKG file poller using `lastupdate.txt`, full-text fetch with a ToS/robots guard and
-metadata-only degradation, Avro schemas for the remaining events, a single `dlq` consumer,
-and durable Flink checkpoints in MinIO followed by the TaskManager kill/restore drill
-(T1-AC2). Phase 1's clean-state gate is closed.
+Phase 2 remaining work: full-text enrichment with a ToS/robots guard and metadata-only
+degradation, Avro schemas for the remaining event types with a BACKWARD check in CI, a single
+`dlq` consumer, and durable Flink checkpoints in MinIO followed by the TaskManager
+kill/restore drill (T1-AC2). See notes/2026-12-05-phase-2-hardening.md.

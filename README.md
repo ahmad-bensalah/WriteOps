@@ -15,7 +15,8 @@ Ingestion -> Redpanda (Avro) -> Flink (one bronze writer) -> MinIO + Iceberg -> 
     make ps
 
 `make run` is the same pipeline without starting the stack. `make ingest`, `make bronze` and
-`make silver` run one stage each; `INGEST_ARGS="--limit 2"` limits a poll.
+`make silver` run one stage each; `INGEST_ARGS="--limit 2"` limits a poll. `make ingest-gdelt`
+polls the GDELT DOC 2.0 API with backoff (`GDELT_QUERY`, `GDELT_WINDOW_MINUTES`, `GDELT_ARGS`).
 
 ## Constraints
 

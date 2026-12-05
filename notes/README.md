@@ -8,3 +8,4 @@ Append-only evidence log. Never rewrite an old note; supersede and link back.
 - 2026-12-05-datasource-candidates.md — candidate ingest sources: GDELT DOC/raw streams, licence-clean institutional feeds, rejected publisher APIs and wires, recommended Phase 1 plan.
 - 2026-12-05-gdelt-quota-recon.md — DOC 2.0 returns 429 per source IP from the VM's shared NAT; raw 15-minute file index reachable in 0.16 s; poller backoff requirements.
 - 2026-12-05-phase-1-skeleton.md — generic RSS/Atom adapter (EC Press Corner, gov.uk), Avro envelope and idempotent producer, resident Flink bronze job with checkpoints, Spark silver MERGE, replay drill (silver stable at 30), `make run`/`make demo-skeleton`; Grafana panel deferred.
+- 2026-12-05-phase-2-hardening.md — GDELT DOC 2.0 adapter with 5 s exponential backoff and non-zero exit on persistent 429; remaining Phase 2 tasks listed.

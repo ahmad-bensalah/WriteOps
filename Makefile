@@ -15,6 +15,8 @@ HADOOP_VERSION := 3.3.6
 FLINK_IMAGE := flink:1.20.5-scala_2.12-java17
 SPARK_IMAGE := apache/spark:3.5.10-java17
 COMPOSE_NETWORK := team1-data_default
+GDELT_QUERY ?= sourcelang:english
+GDELT_WINDOW_MINUTES ?= 60
 FLINK_RUNTIME_JAR := $(JARS_DIR)/iceberg-flink-runtime-1.20-$(ICEBERG_VERSION).jar
 AWS_JAR := $(JARS_DIR)/iceberg-aws-bundle-$(ICEBERG_VERSION).jar
 SPARK_RUNTIME_JAR := $(JARS_DIR)/iceberg-spark-runtime-3.5_2.12-$(ICEBERG_VERSION).jar
@@ -23,7 +25,7 @@ HADOOP_RUNTIME_JAR := $(JARS_DIR)/hadoop-client-runtime-$(HADOOP_VERSION).jar
 KAFKA_CONNECTOR_JAR := $(JARS_DIR)/flink-sql-connector-kafka-3.3.0-1.20.jar
 AVRO_CONFLUENT_JAR := $(JARS_DIR)/flink-sql-avro-confluent-registry-1.20.5.jar
 
-.PHONY: up down logs ps init buckets catalog-db topics jars smoke smoke-flink smoke-spark reset hooks lint test verify ingest bronze silver demo-skeleton
+.PHONY: up down logs ps init buckets catalog-db topics jars smoke smoke-flink smoke-spark reset hooks lint test verify ingest ingest-gdelt bronze silver demo-skeleton
 
 up: jars
 	$(COMPOSE) up -d --wait --wait-timeout 90
@@ -67,6 +69,10 @@ topics:
 
 ingest:
 	uv run --frozen python -m ingest.poll $(INGEST_ARGS)
+
+ingest-gdelt:
+	uv run --frozen python -m ingest.gdelt_doc \
+		--query "$(GDELT_QUERY)" --window-minutes $(GDELT_WINDOW_MINUTES) $(GDELT_ARGS)
 
 bronze: jars
 	@docker exec team1-data-flink-jobmanager-1 /opt/flink/bin/sql-client.sh \
