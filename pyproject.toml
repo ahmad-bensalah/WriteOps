@@ -1,3 +1,15 @@
+[project]
+name = "team1-data"
+version = "0.1.0"
+description = "WriteOps Team 1 data engineering: ingestion, bronze/silver/gold lakehouse."
+requires-python = ">=3.11,<3.12"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "ruff==0.17.6",
+]
+
 [tool.ruff]
 line-length = 100
 target-version = "py311"

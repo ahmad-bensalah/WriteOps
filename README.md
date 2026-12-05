@@ -7,6 +7,7 @@ Ingestion -> Redpanda (Avro) -> Flink (one bronze writer) -> MinIO + Iceberg -> 
 ## Quickstart (iximiuz VM, 4 vCPU / 9.8 GiB)
 
     cp .env.example .env
+    uv sync          # create .venv with Python 3.11 (uv-managed)
     make hooks       # enable the tracked git hooks
     make up          # redpanda + minio + postgres
     make buckets     # create s3://warehouse and s3://landing

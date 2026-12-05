@@ -7,6 +7,8 @@
 ## Current state
 
 - Repo: /home/laborant/team1-data on iximiuz VM (ubuntu-01, 4 vCPU / 9.8 GiB).
+- Git: repository on `main`, root commit b4785e1; hooks tracked in .githooks/, enabled with `make hooks`.
+- Python: uv-managed CPython 3.11.18 in .venv; ruff 0.17.6 + pytest 9.2.0 as dev deps; uv.lock committed.
 - Docker Engine 29.1.3 + compose v2.40.3 installed; laborant in docker group; Docker works without sudo.
 - Compose stack team1-data is up:
   - team1-data-redpanda-1 — healthy (Kafka 9092, Schema Registry 8081, admin 9644)
@@ -17,11 +19,15 @@
 
 ## Decisions
 
-- One engine resident (Flink for bronze); Spark on-demand. No k3d for Team 1.
-- At-least-once + idempotent MERGE; no 2PC.
-- 3 partitions; one dlq topic; no Airflow/OpenLineage/Alertmanager.
-- Docker Compose on the VM, not k3d.
-- MinIO via pgsty/minio:latest until an official image is available.
+| Date | Decision | Alternatives considered | Reason | Phase |
+|---|---|---|---|---|
+| 2026-12-05 | Docker Compose on the VM, not k3d/Helm | k3d/k3s; cloud services | 4 vCPU / 9.8 GiB cap; k3d deferred to Team 4 | 0 |
+| 2026-12-05 | One resident engine: Flink for bronze, Spark on demand | Both resident; Spark-only | RAM cap; the streaming rubric needs one Flink job | 0-3 |
+| 2026-12-05 | At-least-once + idempotent MERGE; no 2PC | Flink 2PC exactly-once | Iceberg snapshots give reproducibility at lower complexity | 1-3 |
+| 2026-12-05 | 3 partitions, one DLQ topic; no Airflow/OpenLineage/Alertmanager | 6 partitions, per-topic DLQ, full orchestration stack | Scope and VM limits | 2, 4 |
+| 2026-12-05 | MinIO via pgsty/minio:latest | minio/minio (404), quay.io/minio (no manifest), coollabsio/minio | Only pullable drop-in image at bootstrap | 0 |
+| 2026-12-05 | Git repository on `main` with tracked hooks in .githooks/ | persist_play only, no repository | PLAN requires git so the VM is not the only copy; explicit user instruction supersedes the AGENTS.md §2 no-init rule | 0 |
+| 2026-12-05 | uv as package manager; Python 3.11.18 pinned via .python-version and uv.lock | pip + venv; poetry; system Python 3.14 | AGENTS.md §8.1 mandates uv and Python 3.11; the lockfile and managed interpreter make the environment reproducible | 0-1 |
 
 ## Open risks / blockers
 

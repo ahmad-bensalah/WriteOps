@@ -1,7 +1,7 @@
 SHELL := /bin/bash
 COMPOSE := docker compose -f deploy/compose/docker-compose.yml --env-file .env
 
-.PHONY: up down logs ps buckets smoke reset hooks
+.PHONY: up down logs ps buckets smoke reset hooks lint test verify
 
 up:
 	$(COMPOSE) up -d
@@ -28,3 +28,13 @@ smoke:
 hooks:
 	git config core.hooksPath .githooks
 	@echo "Git hooks enabled: .githooks/pre-commit"
+
+lint:
+	uv run --frozen ruff check .
+	uv run --frozen ruff format --check .
+
+test:
+	uv run --frozen pytest tests/unit -q
+
+verify: lint test
+	docker compose -f deploy/compose/docker-compose.yml config -q

@@ -37,15 +37,17 @@ for f in "${staged[@]}"; do
   fi
 done
 
-# 3. Lint and format-check staged Python files.
+# 3. Lint and format-check staged Python files (project environment from uv).
 py=()
 for f in "${staged[@]}"; do
   [[ $f == *.py ]] && py+=("$f")
 done
 if [ "${#py[@]}" -gt 0 ]; then
-  command -v ruff >/dev/null || fail "ruff not found; install it with: uv tool install ruff"
-  ruff check --force-exclude -- "${py[@]}"
-  ruff format --check -- "${py[@]}" || fail "formatting differs; run: ruff format ${py[*]}"
+  command -v uv >/dev/null || fail "uv not found; install uv, then run: uv sync"
+  [ -x .venv/bin/python ] || fail "project environment missing; run: uv sync"
+  uv run --frozen --no-sync ruff check --force-exclude -- "${py[@]}"
+  uv run --frozen --no-sync ruff format --check -- "${py[@]}" ||
+    fail "formatting differs; run: uv run ruff format ${py[*]}"
 fi
 
 # 4. Validate the Compose file whenever it changes (client-side, no daemon needed).
@@ -64,8 +66,9 @@ fi
 
 # 5. Run the unit suite once it exists.
 if [ -d tests/unit ] && [ -n "$(find tests/unit -name 'test_*.py' -print -quit)" ]; then
-  command -v pytest >/dev/null || fail "pytest not found; install it with: uv tool install pytest"
-  pytest tests/unit -q
+  command -v uv >/dev/null || fail "uv not found; install uv, then run: uv sync"
+  [ -x .venv/bin/python ] || fail "project environment missing; run: uv sync"
+  uv run --frozen --no-sync pytest tests/unit -q
 fi
 
 printf 'pre-commit: ok\n'
