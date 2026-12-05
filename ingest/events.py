@@ -97,3 +97,41 @@ def build_press_release_event(entry: FeedEntry, *, ingested_at: datetime) -> dic
         source=entry.source,
         payload=payload,
     )
+
+
+FEEDBACK_EVENT_TYPE = "feedback.received"
+
+
+def build_feedback_event(
+    *,
+    feedback_id: str,
+    doc_id: str,
+    article_id: str | None,
+    created_at: datetime,
+    correction_type: str,
+    original_text: str,
+    corrected_text: str,
+    comment: str | None,
+    reviewer_id: str | None,
+    ingested_at: datetime,
+) -> dict[str, Any]:
+    """Return a typed feedback event (feedback_received.avsc)."""
+    payload = {
+        "feedback_id": feedback_id,
+        "article_id": article_id,
+        "doc_id": doc_id,
+        "created_at": _millis(created_at),
+        "correction_type": correction_type,
+        "original_text": original_text,
+        "corrected_text": corrected_text,
+        "comment": comment,
+        "reviewer_id": reviewer_id,
+    }
+    return _envelope(
+        event_id=event_id_for(feedback_id, event_type=FEEDBACK_EVENT_TYPE),
+        event_type=FEEDBACK_EVENT_TYPE,
+        event_time=created_at,
+        ingested_at=ingested_at,
+        source="seed" if reviewer_id == "seed" else "review_ui",
+        payload=payload,
+    )

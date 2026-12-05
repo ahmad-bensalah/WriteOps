@@ -17,6 +17,11 @@ SPARK_IMAGE := apache/spark:3.5.10-java17
 COMPOSE_NETWORK := team1-data_default
 GDELT_QUERY ?= sourcelang:english
 GDELT_WINDOW_MINUTES ?= 60
+GOLD_CUTOFF ?= 2026-11-15T00:00:00+00:00
+JUDGE_MODEL ?= openai/gpt-5.1
+JUDGE_TEMPERATURE ?= 0.0
+PROMPT_VERSION ?= correction-review-v1
+JUDGE_PRICE_PER_1K_TOKENS ?= 0.002
 FLINK_RUNTIME_JAR := $(JARS_DIR)/iceberg-flink-runtime-1.20-$(ICEBERG_VERSION).jar
 AWS_JAR := $(JARS_DIR)/iceberg-aws-bundle-$(ICEBERG_VERSION).jar
 SPARK_RUNTIME_JAR := $(JARS_DIR)/iceberg-spark-runtime-3.5_2.12-$(ICEBERG_VERSION).jar
@@ -25,7 +30,7 @@ HADOOP_RUNTIME_JAR := $(JARS_DIR)/hadoop-client-runtime-$(HADOOP_VERSION).jar
 KAFKA_CONNECTOR_JAR := $(JARS_DIR)/flink-sql-connector-kafka-3.3.0-1.20.jar
 AVRO_CONFLUENT_JAR := $(JARS_DIR)/flink-sql-avro-confluent-registry-1.20.5.jar
 
-.PHONY: up down logs ps init buckets catalog-db topics jars smoke smoke-flink smoke-spark reset hooks lint test verify ingest dlq ingest-gdelt bronze silver demo-skeleton
+.PHONY: up down logs ps init buckets catalog-db topics jars smoke smoke-flink smoke-spark reset hooks lint test verify ingest dlq seed ingest-gdelt bronze silver silver-feedback gold gold-loop demo-skeleton
 
 up: jars
 	$(COMPOSE) up -d --wait --wait-timeout 90
@@ -56,7 +61,7 @@ catalog-db:
 
 topics:
 	@existing="$$(docker exec team1-data-redpanda-1 rpk topic list --format text | awk 'NR>1 {print $$1}')"; \
-	for spec in news.article.ingested:3 press-release.received:3 feedback.received:3 article.reviewed:3 dlq:1; do \
+	for spec in news.article.ingested:3 press-release.received:3 feedback.received:3 article.reviewed:3 quality.metric.calculated:3 dlq:1; do \
 		name="$${spec%%:*}"; parts="$${spec##*:}"; \
 		if grep -qx "$$name" <<<"$$existing"; then \
 			echo "topic $$name exists"; \
@@ -72,6 +77,9 @@ ingest:
 
 dlq:
 	uv run --frozen python -m ingest.dlq $(DLQ_ARGS)
+
+seed:
+	uv run --frozen python -m ingest.seed $(SEED_ARGS)
 
 ingest-gdelt:
 	uv run --frozen python -m ingest.gdelt_doc \
@@ -118,6 +126,53 @@ silver: jars
 	fi
 	@grep -q 'silver: rows=' $(JARS_DIR)/.silver.log \
 		|| { echo "silver: no row counts in output" >&2; exit 1; }
+
+silver-feedback: jars
+	@set -o pipefail; docker run --rm --network $(COMPOSE_NETWORK) \
+		-e AWS_REGION=us-east-1 \
+		-e AWS_ACCESS_KEY_ID="$(MINIO_ROOT_USER)" \
+		-e AWS_SECRET_ACCESS_KEY="$(MINIO_ROOT_PASSWORD)" \
+		-e ICEBERG_REST_URI=http://iceberg-rest:8181 \
+		-e S3_ENDPOINT=http://minio:9000 \
+		-v "$(CURDIR)/$(SPARK_RUNTIME_JAR):/opt/spark/jars/iceberg-spark-runtime.jar:ro" \
+		-v "$(CURDIR)/$(AWS_JAR):/opt/spark/jars/iceberg-aws-bundle.jar:ro" \
+		-v "$(CURDIR)/spark/jobs:/jobs:ro" \
+		$(SPARK_IMAGE) /opt/spark/bin/spark-submit \
+			--master local[1] \
+			--conf spark.ui.enabled=false \
+			/jobs/silver_feedback.py 2>&1 | tee $(JARS_DIR)/.silver-feedback.log
+	@if grep -qE 'Traceback|^[0-9-]+ [0-9:,]+ ERROR ' $(JARS_DIR)/.silver-feedback.log; then \
+		echo "silver-feedback: job failed, see $(JARS_DIR)/.silver-feedback.log" >&2; exit 1; \
+	fi
+	@grep -q 'silver_feedback: rows=' $(JARS_DIR)/.silver-feedback.log \
+		|| { echo "silver-feedback: no row counts in output" >&2; exit 1; }
+
+gold: jars
+	@set -o pipefail; docker run --rm --network $(COMPOSE_NETWORK) \
+		-e AWS_REGION=us-east-1 \
+		-e AWS_ACCESS_KEY_ID="$(MINIO_ROOT_USER)" \
+		-e AWS_SECRET_ACCESS_KEY="$(MINIO_ROOT_PASSWORD)" \
+		-e ICEBERG_REST_URI=http://iceberg-rest:8181 \
+		-e S3_ENDPOINT=http://minio:9000 \
+		-e GOLD_CUTOFF="$(GOLD_CUTOFF)" \
+		-e JUDGE_MODEL="$(JUDGE_MODEL)" \
+		-e JUDGE_TEMPERATURE="$(JUDGE_TEMPERATURE)" \
+		-e PROMPT_VERSION="$(PROMPT_VERSION)" \
+		-e JUDGE_PRICE_PER_1K_TOKENS="$(JUDGE_PRICE_PER_1K_TOKENS)" \
+		-v "$(CURDIR)/$(SPARK_RUNTIME_JAR):/opt/spark/jars/iceberg-spark-runtime.jar:ro" \
+		-v "$(CURDIR)/$(AWS_JAR):/opt/spark/jars/iceberg-aws-bundle.jar:ro" \
+		-v "$(CURDIR)/spark/jobs:/jobs:ro" \
+		$(SPARK_IMAGE) /opt/spark/bin/spark-submit \
+			--master local[1] \
+			--conf spark.ui.enabled=false \
+			/jobs/gold_datasets.py 2>&1 | tee $(JARS_DIR)/.gold.log
+	@if grep -qE 'Traceback|^[0-9-]+ [0-9:,]+ ERROR ' $(JARS_DIR)/.gold.log; then \
+		echo "gold: job failed, see $(JARS_DIR)/.gold.log" >&2; exit 1; \
+	fi
+	@grep -q 'gold: train=' $(JARS_DIR)/.gold.log \
+		|| { echo "gold: no dataset counts in output" >&2; exit 1; }
+
+gold-loop: seed silver-feedback gold
 
 demo-skeleton: up
 	$(MAKE) run

@@ -60,3 +60,17 @@ def test_bronze_job_lands_both_event_families_in_one_statement_set():
     assert "BEGIN STATEMENT SET;" in sql
     # FLINK SQL reserves LANGUAGE, so it must be quoted inside the typed payload.
     assert "`language` STRING" in sql
+
+
+def test_bronze_job_lands_feedback_and_the_makefile_exposes_the_gold_loop():
+    sql = (ROOT / "flink" / "jobs" / "bronze_writer" / "bronze_writer.sql").read_text()
+    assert "iceberg.bronze.feedback_raw" in sql
+    assert "'topic' = 'feedback.received'" in sql
+    assert "flink-bronze-feedback" in sql
+
+    makefile = MAKEFILE.read_text()
+    assert "quality.metric.calculated:3" in makefile
+    for target in ("seed:", "silver-feedback:", "gold:", "gold-loop: seed silver-feedback gold"):
+        assert target in makefile
+    assert "GOLD_CUTOFF ?=" in makefile
+    assert "JUDGE_MODEL ?=" in makefile

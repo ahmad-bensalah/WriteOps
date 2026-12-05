@@ -29,6 +29,7 @@ SCHEMA_DIR = Path(__file__).resolve().parents[1] / "schemas" / "avro"
 SCHEMAS = {
     "news.article.ingested": "news_article_ingested.avsc",
     "press-release.received": "press_release_received.avsc",
+    "feedback.received": "feedback_received.avsc",
 }
 
 

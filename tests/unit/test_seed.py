@@ -1,0 +1,56 @@
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+import pytest
+
+from ingest.seed import SEED_DATE, TAXONOMY, feedback_id_for, seed_events
+
+NOW = datetime(2026, 12, 5, 12, 0, tzinfo=UTC)
+
+
+def article(doc_id: str, content: str | None = "Body text.") -> dict:
+    return {"doc_id": doc_id, "content": content, "title": f"Title {doc_id}"}
+
+
+def test_one_deterministic_event_per_unique_article() -> None:
+    events = seed_events(
+        [article("a"), article("a"), article("b", content=None), article("c")],
+        ingested_at=NOW,
+    )
+    assert len(events) == 2
+    assert [event["payload"]["doc_id"] for event in events] == ["a", "c"]
+    first = events[0]
+    assert first["event_type"] == "feedback.received"
+    assert first["event_id"] == seed_events([article("a")], ingested_at=NOW)[0]["event_id"]
+
+
+def test_seeded_dates_taxonomy_and_reviewer_are_fixed() -> None:
+    events = seed_events([article(f"doc-{i}") for i in range(9)], ingested_at=NOW)
+    payloads = [event["payload"] for event in events]
+    assert payloads[0]["created_at"] == int(SEED_DATE.timestamp() * 1000)
+    assert payloads[1]["created_at"] == int((SEED_DATE.replace(day=2)).timestamp() * 1000)
+    assert [payload["correction_type"] for payload in payloads[:8]] == [
+        TAXONOMY[index % len(TAXONOMY)] for index in range(8)
+    ]
+    assert all(payload["reviewer_id"] == "seed" for payload in payloads)
+    assert all("not a human label" in payload["comment"] for payload in payloads)
+
+
+def test_corrected_text_equals_original_and_is_capped() -> None:
+    long_text = "x" * 9000
+    payload = seed_events([article("a", content=long_text)], ingested_at=NOW)[0]["payload"]
+    assert payload["corrected_text"] == payload["original_text"]
+    assert len(payload["original_text"]) == 4000
+
+
+def test_limit_and_feedback_id_shape() -> None:
+    events = seed_events([article(f"doc-{i}") for i in range(5)], ingested_at=NOW, limit=2)
+    assert len(events) == 2
+    assert len(feedback_id_for("doc-0")) == 32
+    assert feedback_id_for("doc-0") != feedback_id_for("doc-1")
+
+
+@pytest.mark.parametrize("missing", [None, ""])
+def test_article_without_content_is_skipped(missing: str | None) -> None:
+    assert seed_events([article("a", content=missing)], ingested_at=NOW) == []

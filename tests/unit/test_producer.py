@@ -9,7 +9,11 @@ from ingest.producer import SCHEMAS, KafkaEventPublisher, PublisherError, _key_f
 
 
 def test_every_named_event_has_a_schema_file() -> None:
-    assert set(SCHEMAS) == {"news.article.ingested", "press-release.received"}
+    assert set(SCHEMAS) == {
+        "news.article.ingested",
+        "press-release.received",
+        "feedback.received",
+    }
 
 
 def test_key_is_the_doc_id_for_string_and_dict_payloads() -> None:
@@ -20,4 +24,4 @@ def test_key_is_the_doc_id_for_string_and_dict_payloads() -> None:
 def test_unknown_event_type_fails_fast() -> None:
     publisher = KafkaEventPublisher(Settings.from_env())
     with pytest.raises(PublisherError, match="no Avro schema"):
-        publisher._serializer_for("feedback.received")
+        publisher._serializer_for("article.reviewed")

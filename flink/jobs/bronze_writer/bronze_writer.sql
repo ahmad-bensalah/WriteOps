@@ -60,6 +60,28 @@ CREATE TABLE IF NOT EXISTS iceberg.bronze.press_releases_raw (
   'format-version' = '2'
 );
 
+CREATE TABLE IF NOT EXISTS iceberg.bronze.feedback_raw (
+  event_id STRING,
+  event_type STRING,
+  event_time BIGINT,
+  ingested_at BIGINT,
+  source STRING,
+  schema_version INT,
+  payload ROW<
+    feedback_id STRING,
+    article_id STRING,
+    doc_id STRING,
+    created_at BIGINT,
+    correction_type STRING,
+    original_text STRING,
+    corrected_text STRING,
+    `comment` STRING,
+    reviewer_id STRING
+  >
+) WITH (
+  'format-version' = '2'
+);
+
 CREATE TEMPORARY TABLE kafka_news_articles (
   event_id STRING,
   event_type STRING,
@@ -109,6 +131,35 @@ CREATE TEMPORARY TABLE kafka_press_releases (
   'value.avro-confluent.url' = 'http://redpanda:8081'
 );
 
+CREATE TEMPORARY TABLE kafka_feedback (
+  event_id STRING,
+  event_type STRING,
+  event_time BIGINT,
+  ingested_at BIGINT,
+  source STRING,
+  schema_version INT,
+  payload ROW<
+    feedback_id STRING,
+    article_id STRING,
+    doc_id STRING,
+    created_at BIGINT,
+    correction_type STRING,
+    original_text STRING,
+    corrected_text STRING,
+    `comment` STRING,
+    reviewer_id STRING
+  >
+) WITH (
+  'connector' = 'kafka',
+  'topic' = 'feedback.received',
+  'properties.bootstrap.servers' = 'redpanda:9092',
+  'properties.group.id' = 'flink-bronze-feedback',
+  'properties.auto.offset.reset' = 'earliest',
+  'scan.startup.mode' = 'earliest-offset',
+  'value.format' = 'avro-confluent',
+  'value.avro-confluent.url' = 'http://redpanda:8081'
+);
+
 BEGIN STATEMENT SET;
 
 INSERT INTO iceberg.bronze.news_articles_raw
@@ -118,5 +169,9 @@ FROM kafka_news_articles;
 INSERT INTO iceberg.bronze.press_releases_raw
 SELECT event_id, event_type, event_time, ingested_at, source, schema_version, payload
 FROM kafka_press_releases;
+
+INSERT INTO iceberg.bronze.feedback_raw
+SELECT event_id, event_type, event_time, ingested_at, source, schema_version, payload
+FROM kafka_feedback;
 
 END;
