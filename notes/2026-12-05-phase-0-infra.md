@@ -187,6 +187,27 @@ failure, but the recipe still tees the transcript and asserts the result line
 **What we implemented** — `smoke/spark_smoke.sql`, `smoke-spark` target (Iceberg + AWS jars
 mounted, REST catalog and S3 endpoint via `--conf`, log capture and assertion).
 
+## Replay and restart
+
+**What it is** — `make smoke` run twice in a row, then `make down` + `make up` + `make smoke`.
+
+**Why we did it** — A smoke that only works on a warm machine hides state coupling. The
+Phase 0 exit criteria require one command up/down with state persisted, and the probe must
+not accumulate duplicate rows across runs.
+
+**What we implemented** — No code change: the drop/create and `INSERT OVERWRITE` already make
+the probe replay-safe. Evidence:
+
+    $ make smoke        # second consecutive run
+    smoke-exit=0 ... | SMOKE_OK:1 | ... 1  smoke-event-1 ... smoke-spark: ok
+    $ make down; make up
+    down=0; up=0 (topics and buckets re-listed, no errors)
+    $ make smoke
+    smoke=0 ... | SMOKE_OK:1 | ... 1  smoke-event-1 ... smoke-spark: ok
+
+The catalog metadata lives in Postgres and the data in MinIO, so `down` (without `-v`)
+leaves both the table and the row visible to both engines after the stack returns.
+
 ## Verification
 
 Full gate from the running stack:
