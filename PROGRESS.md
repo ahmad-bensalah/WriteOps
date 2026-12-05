@@ -3,9 +3,11 @@
 **Updated:** 2026-12-05
 **Phase:** 2 — Bronze streaming path hardening (in progress)
 **Status:** Phase 1 exit gate green from a clean state (`make reset` + `make demo-skeleton`
-→ 30 silver rows). Phase 2 task 1 is done: `ingest/gdelt_doc.py` fetches DOC 2.0 windows
-with 5 s exponential backoff and a non-zero exit on persistent 429; the live API is still
-throttled from this VM's shared NAT, so parsing is proven with mock transports.
+→ 30 silver rows). Phase 2 tasks 1–2 are done: `ingest/gdelt_doc.py` fetches DOC 2.0 windows
+with 5 s exponential backoff and a non-zero exit on persistent 429 (the live API is still
+throttled from this VM's shared NAT, so parsing is proven with mock transports), and
+`ingest/fulltext.py` enriches allowlisted institutional pages with robots checks, an EC
+document-API adapter, and metadata-only degradation on failure.
 
 ## Current state
 
@@ -22,7 +24,10 @@ throttled from this VM's shared NAT, so parsing is proven with mock transports.
 - Ingest: `ingest/` implements one generic RSS/Atom adapter (EC Press Corner, gov.uk),
   conservative URL normalization, `doc_id = sha256(normalized_url)`,
   `event_id = sha256("news.article.ingested:" + doc_id)`, and an idempotent Avro producer.
-  `make ingest` exits 1 if any source fails; `--limit`/`--dry-run`/`--source` are supported.
+  `make ingest` exits 1 if any source fails; `--limit`/`--dry-run`/`--source`/`--no-fulltext`
+  are supported. Full text is fetched only for allowlisted hosts after a robots check; EC
+  detail pages are read through the Press Corner document API because the page is a JS shell.
+  Every fetch failure is recorded as `fetch_status`/`fetch_error` and leaves a metadata-only row.
 - Streaming: `flink/jobs/bronze_writer/bronze_writer.sql` runs on the resident cluster,
   consumes `news.article.ingested` from earliest, checkpoints every 10 s to JobManager
   memory, and appends to `iceberg.bronze.news_articles_raw` (format v2). Iceberg commits on
@@ -68,6 +73,7 @@ throttled from this VM's shared NAT, so parsing is proven with mock transports.
 | 2026-12-05 | Checkpoints stored in JobManager memory (10 s interval) | MinIO/S3 durable checkpoints now | Phase 1 only needs commits to happen; durable state and restore drills are Phase 2 work (T1-AC2). Bronze is at-least-once and silver deduplicates, so a lost checkpoint cannot corrupt silver | 1-2 |
 | 2026-12-05 | Grafana bronze-count panel deferred to Phase 4 | Add Prometheus + Grafana in Phase 1; expose a bespoke metrics table | No Iceberg query datasource exists in the stack, and PLAN line 71 rejects an always-on monitoring stack. Phase 4 already owns Prometheus/Grafana with freshness, lag and DLQ metrics. Counts are printed by the pipeline and queryable with Spark | 1, 4 |
 | 2026-12-05 | GDELT DOC adapter backs off 5 s × 2 and fails the run after 4 attempts | Retry forever; treat 429 as an empty window; use a persistent cursor | The limit is per source IP and shared-NAT 429s are routine; failing loudly lets the scheduler retry the same window, and URL-derived identity makes re-fetching replay-safe. A cursor could skip data when a fetch fails | 2 |
+| 2026-12-05 | Full text fetched only for an institutional allowlist, after robots, with an EC document-API adapter | Fetch any article URL; store the RSS description as body; rely on trafilatura alone for EC pages | Publisher bodies are not licensed for storage or training, so only trusted hosts may be fetched; robots is respected but is not treated as a licence. EC detail pages are an Angular shell with no article HTML, so the Press Corner `api/documents` endpoint is the only reliable source of that text | 2 |
 
 ## Open risks / blockers
 
@@ -80,11 +86,14 @@ throttled from this VM's shared NAT, so parsing is proven with mock transports.
 - Grafana panel deferred to Phase 4 (see decision log).
 - GDELT DOC 2.0 is throttled per source IP and this VM's shared NAT already returns 429;
   raw 15-minute file pulls are healthy and are the Phase 2 backbone.
+- Full-text extraction is host-specific: EC needs the document API, gov.uk works with
+  trafilatura, and any new source must be checked before it joins the allowlist. Silver rows
+  written before the schema migration carry `NULL` content until their next replay.
 - Gold tables require a correction-capture contract with Team 2/3; no annotation UI yet.
 
 ## Next action
 
-Phase 2 remaining work: full-text enrichment with a ToS/robots guard and metadata-only
-degradation, Avro schemas for the remaining event types with a BACKWARD check in CI, a single
-`dlq` consumer, and durable Flink checkpoints in MinIO followed by the TaskManager
-kill/restore drill (T1-AC2). See notes/2026-12-05-phase-2-hardening.md.
+Phase 2 remaining work: Avro schemas for the remaining event types with a BACKWARD check in CI,
+consumer idempotency on the bronze→silver boundary, a single `dlq` consumer, and durable Flink
+checkpoints in MinIO followed by the TaskManager kill/restore drill (T1-AC2). See
+notes/2026-12-05-phase-2-hardening.md.

@@ -49,6 +49,9 @@ def test_payload_is_json_with_identity_and_content():
     assert payload["summary"] == "A short summary."
     assert payload["published_at"] == "2026-12-05T09:30:00+00:00"
     assert payload["language"] == "en"
+    assert payload["content"] is None
+    assert payload["fetch_status"] == "not_attempted"
+    assert payload["fetch_error"] is None
 
 
 def test_event_id_is_derived_from_doc_id():

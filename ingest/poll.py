@@ -19,6 +19,7 @@ import httpx
 from ingest.config import Settings
 from ingest.events import build_event
 from ingest.feeds import SOURCES, FeedEntry, parse_feed
+from ingest.fulltext import FulltextFetcher
 from ingest.producer import Publisher, build_publisher
 
 USER_AGENT = "team1-data-ingest/0.1 (WriteOps data plane)"
@@ -31,6 +32,9 @@ class SourceStats:
     unique: int = 0
     duplicates: int = 0
     emitted: int = 0
+    fulltext_ok: int = 0
+    fulltext_failed: int = 0
+    fulltext_skipped: int = 0
 
 
 def fetch_feed(client: httpx.Client, url: str) -> bytes:
@@ -69,6 +73,7 @@ def run(
     publisher: Publisher | None,
     limit: int | None,
     now: datetime | None = None,
+    fulltext: FulltextFetcher | None = None,
 ) -> tuple[list[SourceStats], list[str]]:
     ingested_at = now or datetime.now(UTC)
     seen: set[str] = set()
@@ -84,6 +89,18 @@ def run(
             if limit is not None:
                 entries = entries[:limit]
             stats.read = len(entries)
+            if fulltext is not None:
+                enriched: list[FeedEntry] = []
+                for entry in entries:
+                    entry = fulltext.enrich(entry)
+                    if entry.fetch_status == "ok":
+                        stats.fulltext_ok += 1
+                    elif entry.fetch_status == "skipped":
+                        stats.fulltext_skipped += 1
+                    else:
+                        stats.fulltext_failed += 1
+                    enriched.append(entry)
+                entries = enriched
             events, stats.duplicates = collect_events(entries, ingested_at=ingested_at, seen=seen)
             stats.unique = len(events)
             if publisher is None:
@@ -114,6 +131,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--dry-run", action="store_true", help="print events to stdout instead of publishing"
     )
+    parser.add_argument(
+        "--no-fulltext",
+        action="store_true",
+        help="skip article body extraction (metadata-only events)",
+    )
     return parser
 
 
@@ -123,17 +145,25 @@ def main(argv: list[str] | None = None) -> int:
 
     publisher = None if args.dry_run else build_publisher(Settings.from_env())
     with httpx.Client(timeout=20.0, follow_redirects=True) as client:
+        fulltext = None if args.no_fulltext else FulltextFetcher(client)
         stats, failures = run(
             source_names,
             client=client,
             publisher=publisher,
             limit=args.limit,
+            fulltext=fulltext,
         )
 
     for item in stats:
+        fulltext_note = ""
+        if fulltext is not None:
+            fulltext_note = (
+                f" fulltext_ok={item.fulltext_ok} fulltext_failed={item.fulltext_failed}"
+                f" fulltext_skipped={item.fulltext_skipped}"
+            )
         print(
             f"{item.source}: read={item.read} unique={item.unique} "
-            f"duplicates={item.duplicates} emitted={item.emitted}"
+            f"duplicates={item.duplicates} emitted={item.emitted}{fulltext_note}"
         )
     for failure in failures:
         print(f"error: {failure}", file=sys.stderr)

@@ -38,6 +38,9 @@ def build_event(entry: FeedEntry, *, ingested_at: datetime) -> dict[str, Any]:
         "language": entry.language,
         "section": entry.section,
         "feed_id": entry.feed_id,
+        "content": entry.content,
+        "fetch_status": entry.fetch_status,
+        "fetch_error": entry.fetch_error,
     }
     return {
         "event_id": event_id_for(doc_id),

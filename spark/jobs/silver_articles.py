@@ -15,7 +15,7 @@ from pyspark.sql.types import StringType, StructField, StructType
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from silver_sql import TARGET_TABLE, create_table_sql, merge_sql  # noqa: E402
+from silver_sql import COLUMNS, TARGET_TABLE, create_table_sql, merge_sql  # noqa: E402
 
 BRONZE_TABLE = "iceberg.bronze.news_articles_raw"
 
@@ -25,6 +25,9 @@ PAYLOAD_SCHEMA = StructType(
         StructField("url", StringType()),
         StructField("title", StringType()),
         StructField("summary", StringType()),
+        StructField("content", StringType()),
+        StructField("fetch_status", StringType()),
+        StructField("fetch_error", StringType()),
         StructField("published_at", StringType()),
         StructField("language", StringType()),
         StructField("section", StringType()),
@@ -68,6 +71,9 @@ def parse_bronze(spark: SparkSession):
         payload["url"].alias("url"),
         payload["title"].alias("title"),
         payload["summary"].alias("summary"),
+        payload["content"].alias("content"),
+        payload["fetch_status"].alias("fetch_status"),
+        payload["fetch_error"].alias("fetch_error"),
         F.to_timestamp(payload["published_at"]).alias("published_at"),
         payload["language"].alias("language"),
         payload["section"].alias("section"),
@@ -84,10 +90,21 @@ def deduplicate(events):
     )
 
 
+def ensure_columns(spark: SparkSession) -> None:
+    """Add columns introduced after the table was first created (Iceberg supports ADD COLUMNS)."""
+    existing = {
+        row["col_name"].lower() for row in spark.sql(f"DESCRIBE TABLE {TARGET_TABLE}").collect()
+    }
+    missing = [f"{name} {type_}" for name, type_ in COLUMNS if name not in existing]
+    if missing:
+        spark.sql(f"ALTER TABLE {TARGET_TABLE} ADD COLUMNS ({', '.join(missing)})")
+
+
 def main() -> None:
     spark = build_session()
     try:
         spark.sql(create_table_sql())
+        ensure_columns(spark)
         updates = deduplicate(parse_bronze(spark))
         updates.createOrReplaceTempView("silver_updates")
         spark.sql(merge_sql())

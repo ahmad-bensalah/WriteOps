@@ -33,6 +33,9 @@ class FeedEntry:
     published_at: datetime | None
     language: str
     section: str | None = None
+    content: str | None = None
+    fetch_status: str = "not_attempted"
+    fetch_error: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
