@@ -14,6 +14,7 @@ fails CI.
 - [x] 5. Single `dlq` consumer that logs rejected records.
 - [x] 6. Flink checkpoints moved to MinIO (incremental), recovery procedure documented.
 - [x] 7. TaskManager kill/restore drill: no duplicates after restore.
+- [x] 8. Clean-state gate: `make reset` + `make demo-skeleton`, replay, DLQ check.
 
 ## 1. GDELT DOC 2.0 poller
 
@@ -337,6 +338,36 @@ checkpoint summary `restored: 2`. After recovery:
 The two events published during the outage appear once each, and silver is unchanged because
 the re-polled URLs have the same deterministic event_id. Bronze rows grow on replay by design;
 the unique counts and the silver table are the duplicate-free contract.
+
+## 8. Clean-state Phase 2 gate
+
+**What it is** — the same gate AGENTS §9/§14 requires of a phase: destroy local state, rebuild
+from `make up`, and run the documented path once with no warm-machine shortcuts.
+
+**Why we did it** — every Phase 2 proof above ran on a stack that already held Phase 1 data and
+jars. A clean run is the only way to show the Compose build, the durable checkpoint directory,
+the topic creation and the two-event statement set all work from zero.
+
+**What we implemented** — no code change. `make reset` (volumes removed), then
+`make demo-skeleton`; a second `make ingest` + `make silver` for the replay check;
+`make dlq` for the quarantine state; `mc ls` for the checkpoint objects.
+
+**Proof**
+
+    make reset                      # redpanda/minio/postgres volumes removed, network removed
+    make demo-skeleton              # up + ingest + bronze + silver
+    silver: rows=20 unique_event_ids=20
+    bronze.press_releases_raw: 10 rows / 10 unique
+
+The clean run produces 20 news events (gov.uk) and 10 press releases (EC), which is the
+post-split equivalent of Phase 1's 30 news rows. Replaying the poller added another 10 press
+rows without adding identities:
+
+    make ingest   -> ec 10/10 ok, gov.uk 20/20 ok, duplicates=0
+    make silver   -> rows=20 unique_event_ids=20
+    make dlq      -> messages=0
+    bronze.press_releases_raw: 20 rows / 10 unique
+    MinIO: 716a62f9.../chk-8/_metadata
 
 ## Evidence and follow-ups
 

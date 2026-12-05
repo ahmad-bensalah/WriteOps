@@ -1,11 +1,13 @@
 # PROGRESS.md — team1-data
 
 **Updated:** 2026-12-05
-**Phase:** 2 — Bronze streaming path hardening (in progress)
-**Status:** Phase 1 exit gate green from a clean state (`make reset` + `make demo-skeleton`
-→ 30 silver rows). Phase 2 tasks 1–7 are done: `ingest/gdelt_doc.py` fetches DOC 2.0 windows
-with 5 s exponential backoff and a non-zero exit on persistent 429 (the live API is still
-throttled from this VM's shared NAT, so parsing is proven with mock transports);
+**Phase:** 2 — complete; Phase 3 next
+**Status:** Phase 1 exit gate green from a clean state, and Phase 2 is now closed from a clean
+state too (`make reset` + `make demo-skeleton` → 20 news events / 20 silver rows plus 10 press
+releases / 10 unique in bronze; a replayed poll added press rows but no new identities;
+`make dlq` reported zero). Phase 2 tasks 1–8 are done: `ingest/gdelt_doc.py` fetches DOC 2.0
+windows with 5 s exponential backoff and a non-zero exit on persistent 429 (the live API is
+still throttled from this VM's shared NAT, so parsing is proven with mock transports);
 `ingest/fulltext.py` enriches allowlisted institutional pages with robots checks, an EC
 document-API adapter, and metadata-only degradation; `schemas/avro/` carries the envelope plus
 typed contracts for the five named events, gated by a BACKWARD compatibility check; the EC
@@ -43,9 +45,9 @@ TaskManager kill/restore drill consumed the outage-window events once each (T1-A
 - Batch: `spark/jobs/silver_articles.py` parses the bronze payload, keeps the newest row per
   `event_id`, and MERGEs into `iceberg.silver.news_articles` (partitioned by event day).
 - End-to-end: `make run` = ingest → bronze → silver; `make demo-skeleton` = `make up` + run.
-  Latest evidence: silver 30 rows / 30 unique; bronze 124 news rows / 30 unique plus 10
-  press-release rows / 2 unique after replays, a DLQ drill and a TaskManager kill/restore
-  (T1-AC1 dedup, T1-AC2 restart).
+  Latest evidence from the clean-state gate: silver 20 rows / 20 unique; bronze 20 news rows
+  / 20 unique plus 20 press-release rows / 10 unique after one replay; `make dlq` reported
+  zero quarantined records (T1-AC1 dedup, T1-AC2 restart).
 - Failure path: a schema/serialization failure is published to `dlq` with the original event
   and the error, the run still exits non-zero, and `make dlq` prints counts by source/error
   through a throwaway consumer group.
@@ -93,10 +95,9 @@ TaskManager kill/restore drill consumed the outage-window events once each (T1-A
 
 ## Open risks / blockers
 
-- Clean-state Phase 1 gate passed: `make reset` + `make demo-skeleton` produced 30/30 silver
-  rows from an empty stack (server restart interrupted the first demo after the bronze
-  checkpoint; re-running `make silver` finished it). Phase 2 has not yet had its own
-  clean-state re-run; do it before closing the phase.
+- Clean-state Phase 1 and Phase 2 gates passed: `make reset` + `make demo-skeleton` produced
+  20/20 silver rows plus 10/10 press releases from an empty stack, and a replayed poll added
+  bronze rows without adding identities.
 - Bronze is at-least-once by design: replays and restarts append rows, and only the unique
   `event_id` count and silver are stable. Consumers must deduplicate on `event_id`.
 - Flink detects a dead TaskManager slowly (the job still read RUNNING ~25 s after `docker
@@ -113,10 +114,11 @@ TaskManager kill/restore drill consumed the outage-window events once each (T1-A
 
 ## Next action
 
-Phase 2 is code-complete: tasks 1–7 are implemented and drilled, and `make verify` is green
-(69 tests, six schemas BACKWARD compatible). Close the phase with a clean-state run
-(`make reset` + `make demo-skeleton`, then `make dlq`), record the result in
-notes/2026-12-05-phase-2-hardening.md, and then start Phase 3 (silver/gold correction tables).
-The seven unnamed event contracts stay reserved until Team 2/3 name them; `make seed` and
-`make test-integration` remain open §13 gaps. See docs/event-contracts.md and
-notes/2026-12-05-phase-2-hardening.md.
+Phase 2 is closed from a clean state (`make reset` + `make demo-skeleton` → 20 news / 10
+press events, replay stable, DLQ empty). Start Phase 3: silver/gold correction tables from
+PLAN — `gold.correction_training_set` and `gold.llm_eval_set` with a time-ordered split
+(train ≤ T, eval > T), article-level grouping, pinned snapshot and recorded cost, plus the
+quality-metric and review events (`feedback.received`, `article.reviewed`,
+`quality_metric_calculated`). `make seed` and `make test-integration` remain open §13 gaps.
+The seven unnamed event contracts stay reserved until Team 2/3 name them. See
+docs/event-contracts.md and notes/2026-12-05-phase-2-hardening.md.
