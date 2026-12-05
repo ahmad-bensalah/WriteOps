@@ -1,0 +1,23 @@
+version: 1
+table: iceberg.gold.correction_training_set
+description: >-
+  Human (or explicitly non-human seeded) correction pairs for supervised training. Rows are
+  grouped by article and split strictly by time: every training row predates every eval row.
+split:
+  column: split
+  allowed: [train]
+columns:
+  feedback_id: {type: string, nullable: false}
+  doc_id: {type: string, nullable: false}
+  article_id: {type: string, nullable: true}
+  created_at: {type: timestamp, nullable: false}
+  correction_type: {type: string, nullable: false}
+  original_text: {type: string, nullable: false}
+  corrected_text: {type: string, nullable: false}
+  comment: {type: string, nullable: true}
+  reviewer_id: {type: string, nullable: true}
+  title: {type: string, nullable: true}
+  url: {type: string, nullable: false}
+  article_language: {type: string, nullable: true}
+  article_source: {type: string, nullable: false}
+  split: {type: string, nullable: false}

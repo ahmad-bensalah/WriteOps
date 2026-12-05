@@ -43,3 +43,7 @@ deploy/jars/.smoke-*
 deploy/jars/.*.log
 
 cron/maintenance.log
+
+# Local validation extracts and GX results
+quality/data/
+quality/gx/results/

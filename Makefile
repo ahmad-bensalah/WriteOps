@@ -23,6 +23,7 @@ JUDGE_TEMPERATURE ?= 0.0
 PROMPT_VERSION ?= correction-review-v1
 JUDGE_PRICE_PER_1K_TOKENS ?= 0.002
 ICEBERG_RETENTION_DAYS ?= 7
+GX_INJECT_LEAKAGE ?= 0
 FLINK_RUNTIME_JAR := $(JARS_DIR)/iceberg-flink-runtime-1.20-$(ICEBERG_VERSION).jar
 AWS_JAR := $(JARS_DIR)/iceberg-aws-bundle-$(ICEBERG_VERSION).jar
 SPARK_RUNTIME_JAR := $(JARS_DIR)/iceberg-spark-runtime-3.5_2.12-$(ICEBERG_VERSION).jar
@@ -31,7 +32,7 @@ HADOOP_RUNTIME_JAR := $(JARS_DIR)/hadoop-client-runtime-$(HADOOP_VERSION).jar
 KAFKA_CONNECTOR_JAR := $(JARS_DIR)/flink-sql-connector-kafka-3.3.0-1.20.jar
 AVRO_CONFLUENT_JAR := $(JARS_DIR)/flink-sql-avro-confluent-registry-1.20.5.jar
 
-.PHONY: up down logs ps init buckets catalog-db topics jars smoke smoke-flink smoke-spark reset hooks lint test verify ingest dlq seed ingest-gdelt bronze silver silver-feedback gold gold-metrics maintain gold-loop demo-skeleton
+.PHONY: up down logs ps init buckets catalog-db topics jars smoke smoke-flink smoke-spark reset hooks lint test verify ingest dlq seed ingest-gdelt bronze silver silver-feedback gold gold-metrics maintain gold-loop gx gx-extract contracts demo-skeleton
 
 up: jars
 	$(COMPOSE) up -d --wait --wait-timeout 90
@@ -216,6 +217,37 @@ maintain: jars
 
 gold-loop: seed silver-feedback gold gold-metrics
 
+GX_DATA_DIR := quality/data
+
+gx-extract: jars
+	@mkdir -p $(GX_DATA_DIR) && chmod 0777 $(GX_DATA_DIR) 2>/dev/null || true
+	@set -o pipefail; docker run --rm --network $(COMPOSE_NETWORK) \
+		-e AWS_REGION=us-east-1 \
+		-e AWS_ACCESS_KEY_ID="$(MINIO_ROOT_USER)" \
+		-e AWS_SECRET_ACCESS_KEY="$(MINIO_ROOT_PASSWORD)" \
+		-e ICEBERG_REST_URI=http://iceberg-rest:8181 \
+		-e S3_ENDPOINT=http://minio:9000 \
+		-e GX_DATA_DIR=/quality/data \
+		-e GX_INJECT_LEAKAGE="$(GX_INJECT_LEAKAGE)" \
+		-v "$(CURDIR)/$(SPARK_RUNTIME_JAR):/opt/spark/jars/iceberg-spark-runtime.jar:ro" \
+		-v "$(CURDIR)/$(AWS_JAR):/opt/spark/jars/iceberg-aws-bundle.jar:ro" \
+		-v "$(CURDIR)/spark/jobs:/jobs:ro" \
+		-v "$(CURDIR)/quality:/quality" \
+		$(SPARK_IMAGE) /opt/spark/bin/spark-submit \
+			--master local[1] \
+			--conf spark.ui.enabled=false \
+			/jobs/gx_extract.py 2>&1 | tee $(JARS_DIR)/.gx-extract.log
+	@grep -qE 'Traceback|^[0-9-]+ [0-9:,]+ ERROR ' $(JARS_DIR)/.gx-extract.log \
+		&& { echo "gx-extract: job failed, see $(JARS_DIR)/.gx-extract.log" >&2; exit 1; } || true
+	@grep -q 'gx-extract: bronze=' $(JARS_DIR)/.gx-extract.log \
+		|| { echo "gx-extract: no extract counts in output" >&2; exit 1; }
+
+gx: gx-extract
+	uv run --frozen python -m quality.gx.run
+
+contracts:
+	uv run --frozen python -m quality.contracts
+
 demo-skeleton: up
 	$(MAKE) run
 
@@ -311,5 +343,5 @@ test:
 schema-check:
 	uv run --frozen python scripts/check_schemas.py
 
-verify: lint test schema-check
+verify: lint test schema-check contracts
 	docker compose -f deploy/compose/docker-compose.yml config -q

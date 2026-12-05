@@ -1,0 +1,27 @@
+version: 1
+table: iceberg.gold.llm_eval_set
+description: >-
+  Held-out correction pairs for LLM evaluation. Every row carries the pinned judge
+  configuration and the recorded cost estimate so a score can be reproduced and priced.
+split:
+  column: split
+  allowed: [eval]
+columns:
+  feedback_id: {type: string, nullable: false}
+  doc_id: {type: string, nullable: false}
+  article_id: {type: string, nullable: true}
+  created_at: {type: timestamp, nullable: false}
+  correction_type: {type: string, nullable: false}
+  original_text: {type: string, nullable: false}
+  corrected_text: {type: string, nullable: false}
+  comment: {type: string, nullable: true}
+  reviewer_id: {type: string, nullable: true}
+  title: {type: string, nullable: true}
+  url: {type: string, nullable: false}
+  article_language: {type: string, nullable: true}
+  article_source: {type: string, nullable: false}
+  split: {type: string, nullable: false}
+  judge_model: {type: string, nullable: false}
+  judge_temperature: {type: double, nullable: false}
+  prompt_version: {type: string, nullable: false}
+  cost_estimate: {type: double, nullable: false}
