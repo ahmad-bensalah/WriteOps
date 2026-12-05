@@ -1,17 +1,15 @@
 # PROGRESS.md — team1-data
 
 **Updated:** 2026-12-05
-**Phase:** 4 — complete; Phase 5 next
-**Status:** The quality and observability layer is live. Two Great Expectations suites guard the
-bronze envelope and the gold split; the gold suite fails the build when a future-dated row is
-injected (`make gx GX_INJECT_LEAKAGE=1` exits 2 with `FAIL train before eval`). Both gold tables
-have versioned YAML contracts validated in `make verify`. A host exporter reports ingest
-freshness, consumer lag, DLQ depth, checkpoint duration and gold row counts; Prometheus scrapes
-it and Grafana provisions one dashboard with the 35-minute freshness threshold. The host cron
-schedule covers ingest, the batch layer and Iceberg maintenance, and `make test-integration`
-wraps the gates plus live REST probes. Phase 3 datasets remain at 14 train / 6 eval with
-disjoint time windows and snapshot reproducibility; Phase 2's clean-state and restart drills
-still hold.
+**Phase:** 5 — complete
+**Status:** The demo path is complete and rehearsed. `make demo` runs the whole pipeline
+unattended from live feeds to a pinned gold report, `make demo-fallback` renders the same
+report from recorded snapshots, and `make late-event` proves that an article spanning the
+split cutoff is excluded from both sides. A backup/restore drill rebuilt the Iceberg catalog
+and warehouse in place and the probe table survived. Deliverable runbooks cover architecture,
+demo, and operations. All six acceptance criteria have recorded evidence; the only qualified
+one is the 35-minute freshness red state, whose threshold and metric are proven but whose
+silent-window state was not held live.
 
 ## Current state
 
@@ -47,9 +45,16 @@ still hold.
   `gold.topic_trends_hourly`.
 - End-to-end: `make run` = ingest → bronze → silver; `make demo-skeleton` = `make up` + run;
   `make seed` → `silver-feedback` → `gold` → `gold-metrics` builds the loop tables from a
-  deterministic demo seed. Latest evidence: silver news 20/20, silver feedback 20/20, gold
-  train 14 / eval 6, quality daily 20, trends 9; replay stable; `make dlq` reported zero
-  quarantined records (T1-AC1 dedup, T1-AC2 restart).
+  deterministic demo seed. `make demo` adds GX and a pinned report; `make demo-fallback`
+  renders that report from the latest manifest without ingest. Latest evidence: silver news
+  20/20, silver feedback 21/21, gold train 14 / eval 5 / 1 excluded article, quality daily 20,
+  trends 9; replay stable; `make dlq` reported zero quarantined records (T1-AC1 dedup,
+  T1-AC2 restart).
+- Demo and recovery: `make demo` completed with `train=14 eval=5 time_disjoint=yes`,
+  snapshots `2757747177338543371` / `2180022860880197783`; `make late-event` produced the
+  excluded article; `make backup` (catalog dump + warehouse mirror) and `make restore` were
+  drilled against a probe table; `make bronze` cancels a running bronze job before submitting.
+- Deliverable docs: `docs/architecture.md`, `docs/demo.md`, `docs/operations.md`.
 - Quality gates: `make gx` runs two GX suites over a Spark-written Parquet extract
   (bronze envelope, gold split/leakage). `GX_INJECT_LEAKAGE=1` injects a future row and fails
   the run. `make contracts` validates `contracts/*.yml` against the gold column tuples.
@@ -115,6 +120,10 @@ still hold.
 | 2026-12-05 | Gold contracts are YAML files validated against the job's column tuples | Document contracts in a README; generate contracts from the tuples | A published file is the cross-team interface, and checking it against the implementation catches drift in either direction. Generated contracts would only restate the code | 4 |
 | 2026-12-05 | Metrics come from a host exporter scraped through `host.docker.internal`, with Grafana behind an optional profile | An in-cluster exporter; always-on Grafana; a bespoke metrics table in Iceberg | The exporter needs host-reachable Kafka/Flink/Iceberg endpoints and no extra image. A Compose profile keeps the default stack light, and the dashboard remains a demo surface rather than production monitoring | 4 |
 | 2026-12-05 | Host cron runs ingest, batch and maintenance as separate locked scripts | A single orchestrator process; systemd timers only | Three independent cadences map to the actual jobs, and a slow batch cannot block ingest. `flock -n` turns overlap into a skipped tick instead of a queue | 4 |
+| 2026-12-05 | Seed dates are assigned in `doc_id` order, not Kafka consumption order | Assign dates as messages arrive; derive dates from `created_at` | Consumption order changes after restarts and re-polls, and the mart MERGE key includes the seed date, so an unstable order inflated the daily mart on a rerun. Sorting makes the split and the marts reproducible | 5 |
+| 2026-12-05 | Fallback demo reads the latest manifest and pinned snapshot ids | Pre-record only a video; cache the report text | A snapshot read is live proof that the dataset is reproducible, not a recording. The manifest is already written by the gold job, and `VERSION AS OF` is the same mechanism an evaluator would use | 5 |
+| 2026-12-05 | Backup covers the Postgres catalog dump and a full warehouse mirror; restore rebuilds both | Dump Postgres only; back up only the git repository | The catalog stores Iceberg metadata locations, not data, and Flink checkpoints live in the same warehouse, so either half alone cannot restore a queryable table | 5 |
+| 2026-12-05 | `make bronze` cancels a running bronze job before submitting | Leave job submission idempotent at the Flink level; require a manual cancel | Two jobs in one consumer group split partitions and waste task slots; the Makefile already knows the job name, so the guard costs one REST call and keeps reruns predictable | 5 |
 
 ## Open risks / blockers
 
@@ -128,8 +137,12 @@ still hold.
   heartbeat timeout before declaring recovery.
 - The demo labels are non-human (`reviewer_id="seed"`); they exercise the pipeline and must
   not be used to benchmark a model. Real labels need the Team 2/3 review path.
-- The gold split is 14/6 from 20 seeded articles; it proves the mechanism, not statistical
-  power. `article.reviewed` has a contract but no producer yet.
+- The gold split is 14 train / 5 eval / 1 excluded from 21 feedback rows; it proves the
+  mechanism, not statistical power. `article.reviewed` has a contract but no producer yet.
+- No git remote is configured: the VM holds the only copy of the repository. A remote and a
+  push are required before the VM can be treated as ephemeral.
+- The backup drill covers a local `backups/` directory on the same VM; it protects against
+  catalog corruption and accidental table deletion, not against losing the VM itself.
 - `make test-integration` now exists and wraps GX, contracts and live REST probes.
 - The freshness panel's red state (age > 35 min) is configured but was not observed live:
   proving it requires 35 minutes of silence, while the 5-minute cron is designed to prevent
@@ -149,8 +162,9 @@ still hold.
 
 ## Next action
 
-Phase 4 is complete: the two GX suites, the versioned contracts, the metrics exporter, the
-Grafana dashboard, the host schedule and `make test-integration` are in place. Start Phase 5 —
-the demo and fallback path: a single reproducible demo script, a recorded fallback dataset/snapshot
-if live ingest fails, and deliverable documentation that stands without the internal notes.
-See notes/2026-12-05-phase-4-quality-observability.md.
+Phase 5 is complete; the pipeline, demo, fallback, drills, and deliverable docs are in place.
+Before treating the environment as disposable: configure a git remote and push, and copy a
+`make backup` snapshot off the VM. Remaining functional gaps are a real review producer for
+`article.reviewed`, raw GDELT 15-minute file ingestion as the bronze backfill path, and a
+longer silent window if the freshness red state must be observed live.
+See notes/2026-12-05-phase-5-hardening-demo.md.

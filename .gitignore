@@ -47,3 +47,6 @@ cron/*.log
 # Local validation extracts and GX results
 quality/data/
 quality/gx/results/
+
+# Local backup output from scripts/backup.sh
+backups/

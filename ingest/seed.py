@@ -43,18 +43,26 @@ def feedback_id_for(doc_id: str) -> str:
     return hashlib.sha256(f"seed-feedback:{doc_id}".encode()).hexdigest()[:32]
 
 
+def ordered_articles(articles: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Deduplicate by doc_id and sort, so seed dates do not depend on Kafka order."""
+    unique: dict[str, dict[str, Any]] = {}
+    for article in articles:
+        doc_id = article.get("doc_id")
+        if doc_id and doc_id not in unique:
+            unique[str(doc_id)] = article
+    return [unique[doc_id] for doc_id in sorted(unique)]
+
+
 def seed_events(
     articles: list[dict[str, Any]], *, ingested_at: datetime, limit: int | None = None
 ) -> list[dict[str, Any]]:
     """Build one deterministic feedback event per unique article, oldest seed date first."""
     events: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    for article in articles:
+    for article in ordered_articles(articles):
         doc_id = article.get("doc_id")
         content = article.get("content")
-        if not doc_id or not content or doc_id in seen:
+        if not doc_id or not content:
             continue
-        seen.add(doc_id)
         index = len(events)
         if limit is not None and index >= limit:
             break
@@ -91,12 +99,10 @@ def quality_metric_events(
     dimension values are derived from the article's position, never from its text.
     """
     events: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    for article in articles:
+    for article in ordered_articles(articles):
         doc_id = article.get("doc_id")
-        if not doc_id or doc_id in seen:
+        if not doc_id:
             continue
-        seen.add(doc_id)
         index = len(events)
         if limit is not None and index >= limit:
             break
@@ -120,7 +126,7 @@ def quality_metric_events(
     return events
 
 
-def _article_payloads(
+def article_payloads(
     bootstrap: str, schema_registry: str, *, max_messages: int, idle_timeout: float
 ) -> list[dict]:
     deserializer = AvroDeserializer(SchemaRegistryClient({"url": schema_registry}))
@@ -157,7 +163,7 @@ def _article_payloads(
 
 def run(*, limit: int | None, dry_run: bool) -> int:
     settings = Settings.from_env()
-    payloads = _article_payloads(
+    payloads = article_payloads(
         settings.bootstrap_servers,
         settings.schema_registry_url,
         max_messages=(limit or 50) * 4,

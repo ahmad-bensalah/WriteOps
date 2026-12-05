@@ -11,6 +11,7 @@ Ingestion -> Redpanda (Avro) -> Flink (one bronze writer) -> MinIO + Iceberg -> 
     make hooks       # enable the tracked git hooks
     make up          # stack + buckets + topics + iceberg_catalog
     make demo-skeleton   # ingest -> bronze -> silver, waits for the first checkpoint
+    make demo            # full path through gold, quality gates and the pinned report
     make smoke       # version-matrix check: Flink -> Iceberg bronze, Spark bronze -> silver
     make ps
 
@@ -39,6 +40,11 @@ REST probes.
 profile and a host-side exporter on port 9108. The dashboard shows ingest freshness (alert
 above 35 minutes), DLQ depth, gold row counts, consumer lag and checkpoint duration.
 `make metrics` runs the exporter in the foreground; `make monitoring-down` stops the profile.
+
+`make late-event` injects a correction dated before the split cutoff to prove that an article
+spanning the cutoff is excluded from both splits. `make backup` captures the Iceberg catalog
+and the MinIO warehouse; `make restore` rebuilds them in place. Runbooks:
+[demo](docs/demo.md), [operations](docs/operations.md), [architecture](docs/architecture.md).
 
 `cron/batch.cron` schedules ingest every 5 minutes, the batch layer every 10 minutes, and
 Iceberg maintenance nightly. Each script takes a non-blocking lock; see `cron/README.md`.
@@ -69,9 +75,14 @@ Iceberg maintenance nightly. Each script takes a non-blocking lock; see `cron/RE
 ## Layout
 
 - deploy/compose/ — docker-compose stack
+- deploy/monitoring/ — Prometheus config and Grafana provisioning
+- docs/ — architecture, demo runbook, operations
 - ingest/ — feed adapters, URL normalization, Avro producer, poller
 - schemas/avro/ — event schemas + envelope (contracts documented in docs/event-contracts.md)
+- contracts/ — versioned YAML contracts for the gold tables
 - flink/jobs/bronze_writer/ — the one streaming job
 - spark/jobs/ — silver/gold batch (silver_articles.py, silver_sql.py)
 - quality/gx/ — 2 Great Expectations suites
+- observability/ — Prometheus exporter
+- scripts/ — backup and restore
 - cron/ — host cron / systemd timers

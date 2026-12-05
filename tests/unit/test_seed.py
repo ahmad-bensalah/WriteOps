@@ -10,6 +10,7 @@ from ingest.seed import (
     TAXONOMY,
     feedback_id_for,
     metric_id_for,
+    ordered_articles,
     quality_metric_events,
     seed_events,
 )
@@ -82,3 +83,16 @@ def test_quality_metric_id_is_stable() -> None:
     second = quality_metric_events([article("a")], ingested_at=NOW)[0]
     assert first["event_id"] == second["event_id"]
     assert len(metric_id_for("a")) == 32
+
+
+def test_seed_order_is_independent_of_input_order() -> None:
+    forward = seed_events([article("a"), article("b")], ingested_at=NOW)
+    backward = seed_events([article("b"), article("a")], ingested_at=NOW)
+    assert [event["payload"]["doc_id"] for event in backward] == ["a", "b"]
+    assert [event["payload"]["created_at"] for event in backward] == [
+        event["payload"]["created_at"] for event in forward
+    ]
+    assert [item["doc_id"] for item in ordered_articles([article("b"), article("a")])] == [
+        "a",
+        "b",
+    ]

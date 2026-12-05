@@ -16,6 +16,8 @@ from gold_metrics_sql import (  # noqa: E402
     QUALITY_TABLE,
     TREND_TABLE,
     create_sql,
+    delete_stale_sql,
+    quality_latest_view,
     quality_merge_sql,
     quality_source_view,
     trend_merge_sql,
@@ -54,9 +56,12 @@ def main() -> int:
         if statement.strip():
             spark.sql(statement)
 
+    spark.sql(quality_latest_view().strip())
     spark.sql(quality_source_view().strip())
+    spark.sql(delete_stale_sql().split(";\n")[0].strip())
     spark.sql(quality_merge_sql().strip())
     spark.sql(trend_source_view().strip())
+    spark.sql(delete_stale_sql().split(";\n")[1].strip())
     spark.sql(trend_merge_sql().strip())
 
     quality_rows = spark.sql(f"SELECT count(*) AS rows FROM {QUALITY_TABLE}").first()["rows"]

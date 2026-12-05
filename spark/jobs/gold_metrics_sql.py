@@ -46,22 +46,56 @@ def create_sql() -> str:
     )
 
 
+def quality_latest_view() -> str:
+    """Keep the newest bronze row per metric_id; bronze is append-only and at-least-once."""
+    return """
+CREATE OR REPLACE TEMPORARY VIEW quality_metrics_latest AS
+SELECT payload.*
+FROM (
+  SELECT
+    payload,
+    row_number() OVER (
+      PARTITION BY payload.metric_id
+      ORDER BY ingested_at DESC, event_id DESC
+    ) AS row_number
+  FROM iceberg.bronze.quality_metrics_raw
+) latest
+WHERE row_number = 1
+"""
+
+
 def quality_source_view() -> str:
     return """
 CREATE OR REPLACE TEMPORARY VIEW quality_daily_source AS
 SELECT
-  to_date(from_unixtime(payload.calculated_at / 1000)) AS event_date,
-  payload.article_id AS article_id,
-  max(payload.doc_id) AS doc_id,
+  to_date(from_unixtime(calculated_at / 1000)) AS event_date,
+  article_id AS article_id,
+  max(doc_id) AS doc_id,
   count(*) AS metrics,
-  round(avg(payload.quality_score), 6) AS avg_quality_score,
-  min(payload.quality_score) AS min_quality_score,
-  max(payload.quality_score) AS max_quality_score,
-  concat_ws(',', sort_array(collect_set(payload.model_version))) AS model_versions
-FROM iceberg.bronze.quality_metrics_raw
-WHERE payload.article_id IS NOT NULL
-GROUP BY to_date(from_unixtime(payload.calculated_at / 1000)), payload.article_id
+  round(avg(quality_score), 6) AS avg_quality_score,
+  min(quality_score) AS min_quality_score,
+  max(quality_score) AS max_quality_score,
+  concat_ws(',', sort_array(collect_set(model_version))) AS model_versions
+FROM quality_metrics_latest
+WHERE article_id IS NOT NULL
+GROUP BY to_date(from_unixtime(calculated_at / 1000)), article_id
 """
+
+
+def delete_stale_sql() -> str:
+    """Remove mart rows that the current source no longer produces (rebuilt, not appended)."""
+    return "\n;\n".join(
+        [
+            f"""DELETE FROM {QUALITY_TABLE}
+WHERE (event_date, article_id) NOT IN (
+  SELECT event_date, article_id FROM quality_daily_source
+)""",
+            f"""DELETE FROM {TREND_TABLE}
+WHERE (hour_bucket, topic) NOT IN (
+  SELECT hour_bucket, topic FROM topic_trends_source
+)""",
+        ]
+    )
 
 
 def quality_merge_sql() -> str:

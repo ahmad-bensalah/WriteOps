@@ -117,3 +117,30 @@ def test_makefile_exposes_metrics_and_monitoring_targets():
     assert "cron/ingest.sh" in (ROOT / "cron" / "batch.cron").read_text()
     assert "cron/batch.sh" in (ROOT / "cron" / "batch.cron").read_text()
     assert "test-integration: gx contracts" in MAKEFILE.read_text()
+
+
+def test_demo_backup_and_restore_targets_are_wired():
+    makefile = MAKEFILE.read_text()
+    for target in ("demo:", "demo-fallback:", "demo-report:", "late-event:", "backup:", "restore:"):
+        assert target in makefile
+    demo_block = makefile.split("demo: up", 1)[1].split("\n\n", 1)[0]
+    for stage in (
+        "ingest",
+        "bronze",
+        "silver",
+        "seed",
+        "silver-feedback",
+        "gold",
+        "gold-metrics",
+        "gx",
+        "demo-report",
+    ):
+        assert stage in demo_block
+    assert "bronze-cancel" in makefile
+    assert "ingest.late_event" in makefile
+    for script in ("scripts/backup.sh", "scripts/restore.sh"):
+        assert (ROOT / script).is_file()
+        assert (ROOT / script).stat().st_mode & 0o111
+
+    for doc in ("docs/architecture.md", "docs/demo.md", "docs/operations.md"):
+        assert (ROOT / doc).is_file()

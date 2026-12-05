@@ -32,7 +32,7 @@ HADOOP_RUNTIME_JAR := $(JARS_DIR)/hadoop-client-runtime-$(HADOOP_VERSION).jar
 KAFKA_CONNECTOR_JAR := $(JARS_DIR)/flink-sql-connector-kafka-3.3.0-1.20.jar
 AVRO_CONFLUENT_JAR := $(JARS_DIR)/flink-sql-avro-confluent-registry-1.20.5.jar
 
-.PHONY: up down logs ps init buckets catalog-db topics jars smoke smoke-flink smoke-spark reset hooks lint test verify ingest dlq seed ingest-gdelt bronze silver silver-feedback gold gold-metrics maintain gold-loop gx gx-extract contracts demo-skeleton metrics monitoring monitoring-down test-integration
+.PHONY: up down logs ps init buckets catalog-db topics jars smoke smoke-flink smoke-spark reset hooks lint test verify ingest dlq seed ingest-gdelt bronze bronze-cancel silver silver-feedback gold gold-metrics maintain gold-loop gx gx-extract contracts demo demo-fallback demo-report late-event backup restore spark-sql demo-skeleton metrics monitoring monitoring-down test-integration
 
 up: jars
 	$(COMPOSE) up -d --wait --wait-timeout 90
@@ -87,7 +87,12 @@ ingest-gdelt:
 	uv run --frozen python -m ingest.gdelt_doc \
 		--query "$(GDELT_QUERY)" --window-minutes $(GDELT_WINDOW_MINUTES) $(GDELT_ARGS)
 
-bronze: jars
+bronze-cancel:
+	@running=$$(curl -fsS http://localhost:8082/jobs/overview | python3 -c 'import json,sys; print(" ".join(j["jid"] for j in json.load(sys.stdin)["jobs"] if j["name"] == "bronze-writer" and j["state"] in ("RUNNING", "RESTARTING", "INITIALIZING")))'); \
+	for jid in $$running; do echo "bronze: cancelling $$jid"; curl -fsS -X PATCH "http://localhost:8082/jobs/$$jid?mode=cancel" >/dev/null; done; \
+	if [ -n "$$running" ]; then sleep 2; fi
+
+bronze: jars bronze-cancel
 	@docker exec team1-data-flink-jobmanager-1 /opt/flink/bin/sql-client.sh \
 		-Dexecution.target=remote \
 		-Drest.address=localhost \
@@ -274,6 +279,71 @@ monitoring-down:
 
 demo-skeleton: up
 	$(MAKE) run
+
+demo: up
+	$(MAKE) ingest INGEST_ARGS="--limit 5"
+	$(MAKE) bronze
+	$(MAKE) silver
+	$(MAKE) seed
+	$(MAKE) silver-feedback
+	$(MAKE) gold
+	$(MAKE) gold-metrics
+	$(MAKE) gx
+	$(MAKE) demo-report
+
+demo-fallback: demo-report
+	@echo "demo-fallback: rendered from pinned snapshots; no ingest required"
+
+demo-report: jars
+	@set -o pipefail; docker run --rm --network $(COMPOSE_NETWORK) \
+		-e AWS_REGION=us-east-1 \
+		-e AWS_ACCESS_KEY_ID="$(MINIO_ROOT_USER)" \
+		-e AWS_SECRET_ACCESS_KEY="$(MINIO_ROOT_PASSWORD)" \
+		-e ICEBERG_REST_URI=http://iceberg-rest:8181 \
+		-e S3_ENDPOINT=http://minio:9000 \
+		-v "$(CURDIR)/$(SPARK_RUNTIME_JAR):/opt/spark/jars/iceberg-spark-runtime.jar:ro" \
+		-v "$(CURDIR)/$(AWS_JAR):/opt/spark/jars/iceberg-aws-bundle.jar:ro" \
+		-v "$(CURDIR)/spark/jobs:/jobs:ro" \
+		$(SPARK_IMAGE) /opt/spark/bin/spark-submit \
+			--master local[1] \
+			--conf spark.ui.enabled=false \
+			/jobs/demo_report.py 2>&1 | tee $(JARS_DIR)/.demo-report.log
+	@grep -qE 'Traceback|^[0-9-]+ [0-9:,]+ ERROR ' $(JARS_DIR)/.demo-report.log \
+		&& { echo "demo-report: job failed, see $(JARS_DIR)/.demo-report.log" >&2; exit 1; } || true
+	@grep -q 'demo: train=' $(JARS_DIR)/.demo-report.log \
+		|| { echo "demo-report: no demo counts in output" >&2; exit 1; }
+
+late-event:
+	uv run --frozen python -m ingest.late_event $(LATE_ARGS)
+
+BACKUP_DIR ?= backups/latest
+FILE ?= restore_probe.sql
+
+backup:
+	scripts/backup.sh "$(BACKUP_DIR)"
+
+restore:
+	scripts/restore.sh "$(BACKUP_DIR)"
+
+spark-sql: jars
+	@set -o pipefail; docker run --rm --network $(COMPOSE_NETWORK) \
+		-e AWS_REGION=us-east-1 \
+		-e AWS_ACCESS_KEY_ID="$(MINIO_ROOT_USER)" \
+		-e AWS_SECRET_ACCESS_KEY="$(MINIO_ROOT_PASSWORD)" \
+		-v "$(CURDIR)/$(SPARK_RUNTIME_JAR):/opt/spark/jars/iceberg-spark-runtime.jar:ro" \
+		-v "$(CURDIR)/$(AWS_JAR):/opt/spark/jars/iceberg-aws-bundle.jar:ro" \
+		-v "$(CURDIR)/spark:/spark:ro" \
+		$(SPARK_IMAGE) /opt/spark/bin/spark-sql \
+			--master local[1] \
+			--conf spark.ui.enabled=false \
+			--conf spark.sql.extensions=org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions \
+			--conf spark.sql.catalog.iceberg=org.apache.iceberg.spark.SparkCatalog \
+			--conf spark.sql.catalog.iceberg.type=rest \
+			--conf spark.sql.catalog.iceberg.uri=http://iceberg-rest:8181 \
+			--conf spark.sql.catalog.iceberg.io-impl=org.apache.iceberg.aws.s3.S3FileIO \
+			--conf spark.sql.catalog.iceberg.s3.endpoint=http://minio:9000 \
+			--conf spark.sql.catalog.iceberg.s3.path-style-access=true \
+			-f /spark/jobs/$(FILE)
 
 smoke: jars smoke-flink smoke-spark
 
