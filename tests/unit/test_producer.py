@@ -13,6 +13,7 @@ def test_every_named_event_has_a_schema_file() -> None:
         "news.article.ingested",
         "press-release.received",
         "feedback.received",
+        "quality.metric.calculated",
     }
 
 

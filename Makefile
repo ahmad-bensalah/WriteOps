@@ -22,6 +22,7 @@ JUDGE_MODEL ?= openai/gpt-5.1
 JUDGE_TEMPERATURE ?= 0.0
 PROMPT_VERSION ?= correction-review-v1
 JUDGE_PRICE_PER_1K_TOKENS ?= 0.002
+ICEBERG_RETENTION_DAYS ?= 7
 FLINK_RUNTIME_JAR := $(JARS_DIR)/iceberg-flink-runtime-1.20-$(ICEBERG_VERSION).jar
 AWS_JAR := $(JARS_DIR)/iceberg-aws-bundle-$(ICEBERG_VERSION).jar
 SPARK_RUNTIME_JAR := $(JARS_DIR)/iceberg-spark-runtime-3.5_2.12-$(ICEBERG_VERSION).jar
@@ -30,7 +31,7 @@ HADOOP_RUNTIME_JAR := $(JARS_DIR)/hadoop-client-runtime-$(HADOOP_VERSION).jar
 KAFKA_CONNECTOR_JAR := $(JARS_DIR)/flink-sql-connector-kafka-3.3.0-1.20.jar
 AVRO_CONFLUENT_JAR := $(JARS_DIR)/flink-sql-avro-confluent-registry-1.20.5.jar
 
-.PHONY: up down logs ps init buckets catalog-db topics jars smoke smoke-flink smoke-spark reset hooks lint test verify ingest dlq seed ingest-gdelt bronze silver silver-feedback gold gold-loop demo-skeleton
+.PHONY: up down logs ps init buckets catalog-db topics jars smoke smoke-flink smoke-spark reset hooks lint test verify ingest dlq seed ingest-gdelt bronze silver silver-feedback gold gold-metrics maintain gold-loop demo-skeleton
 
 up: jars
 	$(COMPOSE) up -d --wait --wait-timeout 90
@@ -172,7 +173,48 @@ gold: jars
 	@grep -q 'gold: train=' $(JARS_DIR)/.gold.log \
 		|| { echo "gold: no dataset counts in output" >&2; exit 1; }
 
-gold-loop: seed silver-feedback gold
+gold-metrics: jars
+	@set -o pipefail; docker run --rm --network $(COMPOSE_NETWORK) \
+		-e AWS_REGION=us-east-1 \
+		-e AWS_ACCESS_KEY_ID="$(MINIO_ROOT_USER)" \
+		-e AWS_SECRET_ACCESS_KEY="$(MINIO_ROOT_PASSWORD)" \
+		-e ICEBERG_REST_URI=http://iceberg-rest:8181 \
+		-e S3_ENDPOINT=http://minio:9000 \
+		-v "$(CURDIR)/$(SPARK_RUNTIME_JAR):/opt/spark/jars/iceberg-spark-runtime.jar:ro" \
+		-v "$(CURDIR)/$(AWS_JAR):/opt/spark/jars/iceberg-aws-bundle.jar:ro" \
+		-v "$(CURDIR)/spark/jobs:/jobs:ro" \
+		$(SPARK_IMAGE) /opt/spark/bin/spark-submit \
+			--master local[1] \
+			--conf spark.ui.enabled=false \
+			/jobs/gold_metrics.py 2>&1 | tee $(JARS_DIR)/.gold-metrics.log
+	@if grep -qE 'Traceback|^[0-9-]+ [0-9:,]+ ERROR ' $(JARS_DIR)/.gold-metrics.log; then \
+		echo "gold-metrics: job failed, see $(JARS_DIR)/.gold-metrics.log" >&2; exit 1; \
+	fi
+	@grep -q 'gold_metrics: quality_rows=' $(JARS_DIR)/.gold-metrics.log \
+		|| { echo "gold-metrics: no row counts in output" >&2; exit 1; }
+
+maintain: jars
+	@set -o pipefail; docker run --rm --network $(COMPOSE_NETWORK) \
+		-e AWS_REGION=us-east-1 \
+		-e AWS_ACCESS_KEY_ID="$(MINIO_ROOT_USER)" \
+		-e AWS_SECRET_ACCESS_KEY="$(MINIO_ROOT_PASSWORD)" \
+		-e ICEBERG_REST_URI=http://iceberg-rest:8181 \
+		-e S3_ENDPOINT=http://minio:9000 \
+		-e ICEBERG_RETENTION_DAYS="$(ICEBERG_RETENTION_DAYS)" \
+		-v "$(CURDIR)/$(SPARK_RUNTIME_JAR):/opt/spark/jars/iceberg-spark-runtime.jar:ro" \
+		-v "$(CURDIR)/$(AWS_JAR):/opt/spark/jars/iceberg-aws-bundle.jar:ro" \
+		-v "$(CURDIR)/spark/jobs:/jobs:ro" \
+		$(SPARK_IMAGE) /opt/spark/bin/spark-submit \
+			--master local[1] \
+			--conf spark.ui.enabled=false \
+			/jobs/maintain.py 2>&1 | tee $(JARS_DIR)/.maintain.log
+	@if grep -qE 'Traceback|^[0-9-]+ [0-9:,]+ ERROR ' $(JARS_DIR)/.maintain.log; then \
+		echo "maintain: job failed, see $(JARS_DIR)/.maintain.log" >&2; exit 1; \
+	fi
+	@grep -q 'maintain: ' $(JARS_DIR)/.maintain.log \
+		|| { echo "maintain: no maintenance output" >&2; exit 1; }
+
+gold-loop: seed silver-feedback gold gold-metrics
 
 demo-skeleton: up
 	$(MAKE) run

@@ -4,7 +4,15 @@ from datetime import UTC, datetime
 
 import pytest
 
-from ingest.seed import SEED_DATE, TAXONOMY, feedback_id_for, seed_events
+from ingest.seed import (
+    QUALITY_MODEL,
+    SEED_DATE,
+    TAXONOMY,
+    feedback_id_for,
+    metric_id_for,
+    quality_metric_events,
+    seed_events,
+)
 
 NOW = datetime(2026, 12, 5, 12, 0, tzinfo=UTC)
 
@@ -54,3 +62,23 @@ def test_limit_and_feedback_id_shape() -> None:
 @pytest.mark.parametrize("missing", [None, ""])
 def test_article_without_content_is_skipped(missing: str | None) -> None:
     assert seed_events([article("a", content=missing)], ingested_at=NOW) == []
+
+
+def test_quality_metrics_are_deterministic_and_bounded() -> None:
+    articles = [article("a"), article("a"), article("b")]
+    events = quality_metric_events(articles, ingested_at=NOW)
+    assert len(events) == 2
+    payloads = [event["payload"] for event in events]
+    assert [payload["article_id"] for payload in payloads] == ["a", "b"]
+    assert all(0.0 <= payload["quality_score"] <= 1.0 for payload in payloads)
+    assert payloads[0]["calculated_at"] == int(SEED_DATE.replace(hour=12).timestamp() * 1000)
+    assert payloads[0]["metric_id"] == metric_id_for("a")
+    assert payloads[0]["model_version"] == QUALITY_MODEL
+    assert payloads[0]["dimensions"]["coherence"] == 0.45
+
+
+def test_quality_metric_id_is_stable() -> None:
+    first = quality_metric_events([article("a")], ingested_at=NOW)[0]
+    second = quality_metric_events([article("a")], ingested_at=NOW)[0]
+    assert first["event_id"] == second["event_id"]
+    assert len(metric_id_for("a")) == 32

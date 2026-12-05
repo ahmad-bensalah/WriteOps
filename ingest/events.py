@@ -16,6 +16,8 @@ from ingest.normalize import doc_id_for_url, event_id_for, normalize_url
 
 EVENT_TYPE = "news.article.ingested"
 PRESS_RELEASE_EVENT_TYPE = "press-release.received"
+FEEDBACK_EVENT_TYPE = "feedback.received"
+QUALITY_EVENT_TYPE = "quality.metric.calculated"
 SCHEMA_VERSION = 1
 
 
@@ -133,5 +135,43 @@ def build_feedback_event(
         event_time=created_at,
         ingested_at=ingested_at,
         source="seed" if reviewer_id == "seed" else "review_ui",
+        payload=payload,
+    )
+
+
+def build_quality_metric_event(
+    *,
+    metric_id: str,
+    article_id: str,
+    doc_id: str | None,
+    calculated_at: datetime,
+    quality_score: float,
+    model_version: str,
+    dimensions: dict[str, float] | None,
+    ingested_at: datetime,
+    source: str = "seed",
+) -> dict[str, Any]:
+    """Return a typed quality-metric event (quality_metric_calculated.avsc).
+
+    Scores are 0-1 by contract; rejecting an out-of-range value here keeps a percentage
+    from ever reaching the gold aggregates.
+    """
+    if not 0.0 <= quality_score <= 1.0:
+        raise ValueError(f"quality_score must be within 0..1, got {quality_score}")
+    payload = {
+        "metric_id": metric_id,
+        "article_id": article_id,
+        "doc_id": doc_id,
+        "calculated_at": _millis(calculated_at),
+        "quality_score": quality_score,
+        "model_version": model_version,
+        "dimensions": dimensions,
+    }
+    return _envelope(
+        event_id=event_id_for(metric_id, event_type=QUALITY_EVENT_TYPE),
+        event_type=QUALITY_EVENT_TYPE,
+        event_time=calculated_at,
+        ingested_at=ingested_at,
+        source=source,
         payload=payload,
     )

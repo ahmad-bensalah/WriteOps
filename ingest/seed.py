@@ -23,7 +23,12 @@ from confluent_kafka.schema_registry import SchemaRegistryClient
 from confluent_kafka.schema_registry.avro import AvroDeserializer
 
 from ingest.config import Settings
-from ingest.events import FEEDBACK_EVENT_TYPE, build_feedback_event
+from ingest.events import (
+    FEEDBACK_EVENT_TYPE,
+    QUALITY_EVENT_TYPE,
+    build_feedback_event,
+    build_quality_metric_event,
+)
 from ingest.producer import Publisher, build_publisher
 
 TOPIC = "news.article.ingested"
@@ -31,6 +36,7 @@ TAXONOMY = ("factual_error", "missing_info", "style", "grammar", "structure", "t
 # Fixed anchor keeps demo timestamps (and therefore the gold split) reproducible.
 SEED_DATE = datetime(2026, 11, 1, 9, 0, tzinfo=UTC)
 MAX_ORIGINAL_CHARS = 4000
+QUALITY_MODEL = "seed-heuristic-v1"
 
 
 def feedback_id_for(doc_id: str) -> str:
@@ -66,6 +72,48 @@ def seed_events(
                 corrected_text=original,
                 comment="seed demo correction - not a human label",
                 reviewer_id="seed",
+                ingested_at=ingested_at,
+            )
+        )
+    return events
+
+
+def metric_id_for(doc_id: str) -> str:
+    return hashlib.sha256(f"seed-metric:{doc_id}".encode()).hexdigest()[:32]
+
+
+def quality_metric_events(
+    articles: list[dict[str, Any]], *, ingested_at: datetime, limit: int | None = None
+) -> list[dict[str, Any]]:
+    """Build one deterministic quality metric per unique article.
+
+    Team 2 has not assigned article_id yet, so the demo uses doc_id in both fields; the
+    dimension values are derived from the article's position, never from its text.
+    """
+    events: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for article in articles:
+        doc_id = article.get("doc_id")
+        if not doc_id or doc_id in seen:
+            continue
+        seen.add(doc_id)
+        index = len(events)
+        if limit is not None and index >= limit:
+            break
+        calculated_at = SEED_DATE.replace(hour=12) + timedelta(days=index)
+        score = round(0.5 + (index % 5) * 0.1, 2)
+        events.append(
+            build_quality_metric_event(
+                metric_id=metric_id_for(doc_id),
+                article_id=doc_id,
+                doc_id=doc_id,
+                calculated_at=calculated_at,
+                quality_score=score,
+                model_version=QUALITY_MODEL,
+                dimensions={
+                    "coherence": round(score - 0.05, 2),
+                    "style": round(min(score + 0.05, 1.0), 2),
+                },
                 ingested_at=ingested_at,
             )
         )
@@ -116,21 +164,31 @@ def run(*, limit: int | None, dry_run: bool) -> int:
         idle_timeout=4.0,
     )
     events = seed_events(payloads, ingested_at=datetime.now(UTC), limit=limit)
+    metrics = quality_metric_events(payloads, ingested_at=datetime.now(UTC), limit=limit)
     if dry_run:
         for event in events:
             payload = event["payload"]
             print(
-                f"seed: doc_id={payload['doc_id']} type={payload['correction_type']} "
+                f"seed: feedback doc_id={payload['doc_id']} type={payload['correction_type']} "
                 f"created_at={payload['created_at']}"
             )
-        print(f"seed: events={len(events)} (dry run)")
+        for event in metrics:
+            payload = event["payload"]
+            print(
+                f"seed: metric doc_id={payload['doc_id']} score={payload['quality_score']} "
+                f"calculated_at={payload['calculated_at']}"
+            )
+        print(f"seed: feedback={len(events)} quality={len(metrics)} (dry run)")
         return 0
 
     publisher: Publisher = build_publisher(settings)
-    for event in events:
+    for event in [*events, *metrics]:
         publisher.publish(event)
     publisher.flush()
-    print(f"seed: events={len(events)} topic={FEEDBACK_EVENT_TYPE}")
+    print(
+        f"seed: feedback={len(events)} topic={FEEDBACK_EVENT_TYPE} "
+        f"quality={len(metrics)} topic={QUALITY_EVENT_TYPE}"
+    )
     if not events:
         print("seed: no articles found; run `make ingest` first")
         return 1

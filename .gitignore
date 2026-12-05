@@ -41,3 +41,5 @@ data/
 
 deploy/jars/.smoke-*
 deploy/jars/.*.log
+
+cron/maintenance.log

@@ -30,6 +30,7 @@ SCHEMAS = {
     "news.article.ingested": "news_article_ingested.avsc",
     "press-release.received": "press_release_received.avsc",
     "feedback.received": "feedback_received.avsc",
+    "quality.metric.calculated": "quality_metric_calculated.avsc",
 }
 
 

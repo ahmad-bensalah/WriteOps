@@ -67,10 +67,21 @@ def test_bronze_job_lands_feedback_and_the_makefile_exposes_the_gold_loop():
     assert "iceberg.bronze.feedback_raw" in sql
     assert "'topic' = 'feedback.received'" in sql
     assert "flink-bronze-feedback" in sql
+    assert "iceberg.bronze.quality_metrics_raw" in sql
+    assert "'topic' = 'quality.metric.calculated'" in sql
+    assert "flink-bronze-quality-metrics" in sql
 
     makefile = MAKEFILE.read_text()
     assert "quality.metric.calculated:3" in makefile
-    for target in ("seed:", "silver-feedback:", "gold:", "gold-loop: seed silver-feedback gold"):
+    for target in (
+        "seed:",
+        "silver-feedback:",
+        "gold:",
+        "gold-metrics:",
+        "maintain:",
+        "gold-loop: seed silver-feedback gold gold-metrics",
+    ):
         assert target in makefile
     assert "GOLD_CUTOFF ?=" in makefile
     assert "JUDGE_MODEL ?=" in makefile
+    assert "ICEBERG_RETENTION_DAYS ?=" in makefile
