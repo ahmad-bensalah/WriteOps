@@ -15,6 +15,7 @@ from ingest.feeds import FeedEntry
 from ingest.normalize import doc_id_for_url, event_id_for, normalize_url
 
 EVENT_TYPE = "news.article.ingested"
+PRESS_RELEASE_EVENT_TYPE = "press-release.received"
 SCHEMA_VERSION = 1
 
 
@@ -24,8 +25,28 @@ def _millis(value: datetime) -> int:
     return int(value.astimezone(UTC).timestamp() * 1000)
 
 
+def _envelope(
+    *,
+    event_id: str,
+    event_type: str,
+    event_time: datetime,
+    ingested_at: datetime,
+    source: str,
+    payload: Any,
+) -> dict[str, Any]:
+    return {
+        "event_id": event_id,
+        "event_type": event_type,
+        "event_time": _millis(event_time),
+        "ingested_at": _millis(ingested_at),
+        "source": source,
+        "schema_version": SCHEMA_VERSION,
+        "payload": payload,
+    }
+
+
 def build_event(entry: FeedEntry, *, ingested_at: datetime) -> dict[str, Any]:
-    """Return one Avro-serializable envelope for a feed entry."""
+    """Return one Avro-serializable envelope for a feed entry (JSON payload string)."""
     doc_id = doc_id_for_url(entry.url)
     url = normalize_url(entry.url)
     event_time = entry.published_at or ingested_at
@@ -42,12 +63,37 @@ def build_event(entry: FeedEntry, *, ingested_at: datetime) -> dict[str, Any]:
         "fetch_status": entry.fetch_status,
         "fetch_error": entry.fetch_error,
     }
-    return {
-        "event_id": event_id_for(doc_id),
-        "event_type": EVENT_TYPE,
-        "event_time": _millis(event_time),
-        "ingested_at": _millis(ingested_at),
-        "source": entry.source,
-        "schema_version": SCHEMA_VERSION,
-        "payload": json.dumps(payload, ensure_ascii=False, sort_keys=True),
+    return _envelope(
+        event_id=event_id_for(doc_id),
+        event_type=EVENT_TYPE,
+        event_time=event_time,
+        ingested_at=ingested_at,
+        source=entry.source,
+        payload=json.dumps(payload, ensure_ascii=False, sort_keys=True),
+    )
+
+
+def build_press_release_event(entry: FeedEntry, *, ingested_at: datetime) -> dict[str, Any]:
+    """Return a typed press-release event; its schema is press_release_received.avsc."""
+    doc_id = doc_id_for_url(entry.url)
+    event_time = entry.published_at or ingested_at
+    payload = {
+        "doc_id": doc_id,
+        "url": normalize_url(entry.url),
+        "title": entry.title,
+        "body": entry.content,
+        "published_at": entry.published_at.isoformat() if entry.published_at else None,
+        "language": entry.language,
+        "organization": None,
+        "feed_id": entry.feed_id,
+        "fetch_status": entry.fetch_status,
+        "fetch_error": entry.fetch_error,
     }
+    return _envelope(
+        event_id=event_id_for(doc_id, event_type=PRESS_RELEASE_EVENT_TYPE),
+        event_type=PRESS_RELEASE_EVENT_TYPE,
+        event_time=event_time,
+        ingested_at=ingested_at,
+        source=entry.source,
+        payload=payload,
+    )

@@ -4,6 +4,10 @@ The Kafka producer is configured with enable.idempotence=true and acks=all, so b
 retries cannot reorder or duplicate within a session. Application-level replays are handled
 downstream: event_id is deterministic, and the silver MERGE collapses repeated events for
 the same doc_id.
+
+The topic is the event's `event_type`, and the schema is selected from it. Two event families
+exist today: news articles (JSON payload string, shipped first) and press releases (typed
+payload record).
 """
 
 from __future__ import annotations
@@ -20,9 +24,11 @@ from confluent_kafka.serialization import MessageField, SerializationContext
 
 from ingest.config import Settings
 
-SCHEMA_PATH = (
-    Path(__file__).resolve().parents[1] / "schemas" / "avro" / "news_article_ingested.avsc"
-)
+SCHEMA_DIR = Path(__file__).resolve().parents[1] / "schemas" / "avro"
+SCHEMAS = {
+    "news.article.ingested": "news_article_ingested.avsc",
+    "press-release.received": "press_release_received.avsc",
+}
 
 
 class PublisherError(RuntimeError):
@@ -36,16 +42,16 @@ class Publisher(Protocol):
 
 
 def _key_for(event: Mapping[str, Any]) -> bytes:
-    payload = json.loads(str(event["payload"]))
+    payload = event["payload"]
+    if isinstance(payload, str):
+        payload = json.loads(payload)
     return str(payload["doc_id"]).encode("utf-8")
 
 
 class KafkaEventPublisher:
     def __init__(self, settings: Settings) -> None:
-        registry = SchemaRegistryClient({"url": settings.schema_registry_url})
-        serializer = AvroSerializer(registry, SCHEMA_PATH.read_text(encoding="utf-8"))
-        self._topic = settings.topic
-        self._serializer = serializer
+        self._registry = SchemaRegistryClient({"url": settings.schema_registry_url})
+        self._serializers: dict[str, AvroSerializer] = {}
         self._delivery_errors: list[str] = []
         self._producer = Producer(
             {
@@ -60,17 +66,28 @@ class KafkaEventPublisher:
             }
         )
 
+    def _serializer_for(self, event_type: str) -> AvroSerializer:
+        if event_type not in self._serializers:
+            filename = SCHEMAS.get(event_type)
+            if filename is None:
+                raise PublisherError(f"no Avro schema registered for event type {event_type!r}")
+            self._serializers[event_type] = AvroSerializer(
+                self._registry, (SCHEMA_DIR / filename).read_text(encoding="utf-8")
+            )
+        return self._serializers[event_type]
+
     def _on_delivery(self, error: Any, message: Any) -> None:
         if error is not None:
             self._delivery_errors.append(str(error))
 
     def publish(self, event: Mapping[str, Any]) -> None:
-        key = _key_for(event)
-        context = SerializationContext(self._topic, MessageField.VALUE)
+        topic = str(event["event_type"])
+        serializer = self._serializer_for(topic)
+        context = SerializationContext(topic, MessageField.VALUE)
         self._producer.produce(
-            self._topic,
-            key=key,
-            value=self._serializer(dict(event), context),
+            topic,
+            key=_key_for(event),
+            value=serializer(dict(event), context),
             on_delivery=self._on_delivery,
         )
         # Serve delivery callbacks without blocking the poll loop.

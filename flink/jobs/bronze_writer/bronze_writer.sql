@@ -1,10 +1,10 @@
--- Bronze writer: one streaming job, news.article.ingested -> Iceberg bronze.
+-- Bronze writer: one streaming job, ingestion topics -> Iceberg bronze.
 --
 -- Submitted by `make bronze` with execution.target=remote against the resident Flink
 -- cluster. At-least-once: the job appends every event, including duplicates from a replay;
--- silver deduplicates by event_id/doc_id (Phase 1 exit criterion).
+-- silver deduplicates by event_id/doc_id.
 SET 'execution.runtime-mode' = 'streaming';
-SET 'pipeline.name' = 'bronze-news-articles';
+SET 'pipeline.name' = 'bronze-writer';
 SET 'parallelism.default' = '1';
 -- Iceberg commits on checkpoint boundaries. Phase 1 keeps state in the JobManager (no
 -- durable checkpoint store yet); Phase 2 moves checkpoints to MinIO and tests restore.
@@ -35,6 +35,29 @@ CREATE TABLE IF NOT EXISTS iceberg.bronze.news_articles_raw (
   'format-version' = '2'
 );
 
+CREATE TABLE IF NOT EXISTS iceberg.bronze.press_releases_raw (
+  event_id STRING,
+  event_type STRING,
+  event_time BIGINT,
+  ingested_at BIGINT,
+  source STRING,
+  schema_version INT,
+  payload ROW<
+    doc_id STRING,
+    url STRING,
+    title STRING,
+    body STRING,
+    published_at STRING,
+    `language` STRING,
+    organization STRING,
+    feed_id STRING,
+    fetch_status STRING,
+    fetch_error STRING
+  >
+) WITH (
+  'format-version' = '2'
+);
+
 CREATE TEMPORARY TABLE kafka_news_articles (
   event_id STRING,
   event_type STRING,
@@ -54,6 +77,44 @@ CREATE TEMPORARY TABLE kafka_news_articles (
   'value.avro-confluent.url' = 'http://redpanda:8081'
 );
 
+CREATE TEMPORARY TABLE kafka_press_releases (
+  event_id STRING,
+  event_type STRING,
+  event_time BIGINT,
+  ingested_at BIGINT,
+  source STRING,
+  schema_version INT,
+  payload ROW<
+    doc_id STRING,
+    url STRING,
+    title STRING,
+    body STRING,
+    published_at STRING,
+    `language` STRING,
+    organization STRING,
+    feed_id STRING,
+    fetch_status STRING,
+    fetch_error STRING
+  >
+) WITH (
+  'connector' = 'kafka',
+  'topic' = 'press-release.received',
+  'properties.bootstrap.servers' = 'redpanda:9092',
+  'properties.group.id' = 'flink-bronze-press-releases',
+  'properties.auto.offset.reset' = 'earliest',
+  'scan.startup.mode' = 'earliest-offset',
+  'value.format' = 'avro-confluent',
+  'value.avro-confluent.url' = 'http://redpanda:8081'
+);
+
+BEGIN STATEMENT SET;
+
 INSERT INTO iceberg.bronze.news_articles_raw
 SELECT event_id, event_type, event_time, ingested_at, source, schema_version, payload
 FROM kafka_news_articles;
+
+INSERT INTO iceberg.bronze.press_releases_raw
+SELECT event_id, event_type, event_time, ingested_at, source, schema_version, payload
+FROM kafka_press_releases;
+
+END;

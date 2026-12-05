@@ -87,5 +87,31 @@ def test_run_enriches_entries_and_counts_fulltext_outcomes() -> None:
     assert stats[0].fulltext_failed == 0
     assert publisher.flushed
     assert len(publisher.events) == 10
-    assert all('"content": "body"' in event["payload"] for event in publisher.events)
-    assert all('"fetch_status": "ok"' in event["payload"] for event in publisher.events)
+    assert all(event["event_type"] == "press-release.received" for event in publisher.events)
+    assert all(event["payload"]["body"] == "body" for event in publisher.events)
+    assert all(event["payload"]["fetch_status"] == "ok" for event in publisher.events)
+    assert all(event["event_id"] != "" for event in publisher.events)
+
+
+def test_run_keeps_gov_uk_on_the_news_event() -> None:
+    fixture = Path(__file__).resolve().parents[1] / "fixtures" / "gov_uk_news.atom"
+    payload = fixture.read_bytes()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=payload)
+
+    publisher = RecordingPublisher()
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        stats, failures = run(
+            ["gov_uk"],
+            client=client,
+            publisher=publisher,
+            limit=1,
+            fulltext=StubFulltext(),
+        )
+
+    assert failures == []
+    assert stats[0].emitted == 1
+    assert publisher.events[0]["event_type"] == "news.article.ingested"
+    assert isinstance(publisher.events[0]["payload"], str)
+    assert '"content": "body"' in publisher.events[0]["payload"]

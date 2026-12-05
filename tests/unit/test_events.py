@@ -67,3 +67,29 @@ def test_missing_published_at_falls_back_to_ingested_at_for_event_time():
     assert event["event_time"] == int(ingested_at.timestamp() * 1000)
     payload = json.loads(event["payload"])
     assert payload["published_at"] is None
+
+
+def test_press_release_event_is_typed_and_has_its_own_event_id() -> None:
+    from ingest.events import PRESS_RELEASE_EVENT_TYPE, build_press_release_event
+
+    ingested_at = datetime(2026, 12, 5, 10, 0, tzinfo=UTC)
+    entry = make_entry(content="Release body.", fetch_status="ok")
+    event = build_press_release_event(entry, ingested_at=ingested_at)
+    assert event["event_type"] == PRESS_RELEASE_EVENT_TYPE
+    assert isinstance(event["payload"], dict)
+    assert event["payload"]["body"] == "Release body."
+    assert event["payload"]["organization"] is None
+    assert event["payload"]["doc_id"] == doc_id_for_url(entry.url)
+    assert event["event_id"] != build_event(entry, ingested_at=ingested_at)["event_id"]
+    assert event["event_id"] == event_id_for(
+        doc_id_for_url(entry.url), event_type=PRESS_RELEASE_EVENT_TYPE
+    )
+
+
+def test_press_release_event_is_stable_across_replays() -> None:
+    from ingest.events import build_press_release_event
+
+    now = datetime(2026, 12, 5, 10, 0, tzinfo=UTC)
+    first = build_press_release_event(make_entry(), ingested_at=now)
+    second = build_press_release_event(make_entry(), ingested_at=now)
+    assert first == second

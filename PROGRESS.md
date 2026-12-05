@@ -9,7 +9,9 @@ throttled from this VM's shared NAT, so parsing is proven with mock transports);
 `ingest/fulltext.py` enriches allowlisted institutional pages with robots checks, an EC
 document-API adapter, and metadata-only degradation; and `schemas/avro/` now carries the
 envelope plus typed contracts for the five named events, gated by a BACKWARD compatibility
-check in the hook and `make verify`.
+check in the hook and `make verify`. The EC adapter now emits `press-release.received` with
+that typed payload into `bronze.press_releases_raw`, alongside gov.uk's news events, from one
+Flink job.
 
 ## Current state
 
@@ -25,15 +27,18 @@ check in the hook and `make verify`.
   - team1-data-flink-jobmanager-1 — up (REST 8082); team1-data-flink-taskmanager-1 — up
 - Ingest: `ingest/` implements one generic RSS/Atom adapter (EC Press Corner, gov.uk),
   conservative URL normalization, `doc_id = sha256(normalized_url)`,
-  `event_id = sha256("news.article.ingested:" + doc_id)`, and an idempotent Avro producer.
-  `make ingest` exits 1 if any source fails; `--limit`/`--dry-run`/`--source`/`--no-fulltext`
-  are supported. Full text is fetched only for allowlisted hosts after a robots check; EC
-  detail pages are read through the Press Corner document API because the page is a JS shell.
-  Every fetch failure is recorded as `fetch_status`/`fetch_error` and leaves a metadata-only row.
+  `event_id = sha256(event_type + ":" + doc_id)`, and an idempotent Avro producer that
+  selects the schema from the event type. `make ingest` exits 1 if any source fails;
+  `--limit`/`--dry-run`/`--source`/`--no-fulltext` are supported. Full text is fetched only
+  for allowlisted hosts after a robots check; EC detail pages are read through the Press
+  Corner document API because the page is a JS shell. Every fetch failure is recorded as
+  `fetch_status`/`fetch_error` and leaves a metadata-only row.
 - Streaming: `flink/jobs/bronze_writer/bronze_writer.sql` runs on the resident cluster,
-  consumes `news.article.ingested` from earliest, checkpoints every 10 s to JobManager
-  memory, and appends to `iceberg.bronze.news_articles_raw` (format v2). Iceberg commits on
-  checkpoint boundaries; `make bronze` waits for the first completed checkpoint.
+  consumes `news.article.ingested` and `press-release.received` from earliest in one
+  statement set, checkpoints every 10 s to JobManager memory, and appends to
+  `iceberg.bronze.news_articles_raw` (payload string) and `iceberg.bronze.press_releases_raw`
+  (typed ROW payload, format v2). Iceberg commits on checkpoint boundaries; `make bronze`
+  waits for the first completed checkpoint.
 - Batch: `spark/jobs/silver_articles.py` parses the bronze payload, keeps the newest row per
   `event_id`, and MERGEs into `iceberg.silver.news_articles` (partitioned by event day).
 - End-to-end: `make run` = ingest → bronze → silver; `make demo-skeleton` = `make up` + run.
@@ -77,6 +82,7 @@ check in the hook and `make verify`.
 | 2026-12-05 | GDELT DOC adapter backs off 5 s × 2 and fails the run after 4 attempts | Retry forever; treat 429 as an empty window; use a persistent cursor | The limit is per source IP and shared-NAT 429s are routine; failing loudly lets the scheduler retry the same window, and URL-derived identity makes re-fetching replay-safe. A cursor could skip data when a fetch fails | 2 |
 | 2026-12-05 | Full text fetched only for an institutional allowlist, after robots, with an EC document-API adapter | Fetch any article URL; store the RSS description as body; rely on trafilatura alone for EC pages | Publisher bodies are not licensed for storage or training, so only trusted hosts may be fetched; robots is respected but is not treated as a licence. EC detail pages are an Angular shell with no article HTML, so the Press Corner `api/documents` endpoint is the only reliable source of that text | 2 |
 | 2026-12-05 | Publish contracts for the five named events; keep `news.article.ingested`'s JSON payload; reserve the other seven | Invent twelve event names now; migrate the shipped event to a typed payload; envelope via Schema Registry references | Only five events are named anywhere in PLAN or the cross-team section; inventing seven would be an unrequested contract. The new events had no wire data, so typed payloads are free; migrating the shipped one forces a bronze/silver migration with no Phase 2 exit benefit. Repeating the envelope and checking it is simpler than registry references | 2 |
+| 2026-12-05 | EC press releases emit `press-release.received` with a typed payload; gov.uk stays on the news event; one Flink statement set lands both | Map every feed to the news event; give every feed its own topic and job; convert bronze payloads to JSON strings | The EC feed *is* a press-release service and the typed schema already exists; splitting by event family exercises two contracts end to end without changing the Phase 1 article contract. One statement set keeps the one-job rule and one checkpoint cycle. A struct payload proves the schema survives landing; stringifying it would discard that proof | 2 |
 
 ## Open risks / blockers
 
@@ -97,7 +103,8 @@ check in the hook and `make verify`.
 ## Next action
 
 Phase 2 remaining work: consumer idempotency on the bronze→silver boundary, a single `dlq`
-consumer, `press-release.received` landing in bronze (the target feed and typed schema exist
-but no producer emits it yet), durable Flink checkpoints in MinIO, and the TaskManager
-kill/restore drill (T1-AC2). The seven unnamed event contracts stay reserved until Team 2/3
-name them. See notes/2026-12-05-phase-2-hardening.md and docs/event-contracts.md.
+consumer, durable Flink checkpoints in MinIO, and the TaskManager kill/restore drill
+(T1-AC2). `press-release.received` now lands in bronze from the EC adapter
+(2 rows / 2 unique, typed body text, replay adds rows but not identities). The seven unnamed
+event contracts stay reserved until Team 2/3 name them. See
+notes/2026-12-05-phase-2-hardening.md and docs/event-contracts.md.

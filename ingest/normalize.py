@@ -81,11 +81,12 @@ def doc_id_for_url(raw: str) -> str:
     return hashlib.sha256(normalize_url(raw).encode("utf-8")).hexdigest()
 
 
-def event_id_for(doc_id: str) -> str:
-    """Compute the dedup key for an article-ingested event.
+def event_id_for(doc_id: str, event_type: str = "news.article.ingested") -> str:
+    """Compute the dedup key for an ingestion event.
 
-    Ingestion is per-document, so the event identity is derived from doc_id alone. Polling
-    the same feed twice therefore produces the same event_id, and downstream MERGE collapses
-    the duplicate instead of creating a second article row.
+    The event type is part of the hash so the same document can carry distinct events (for
+    example an article and a press release) without one collapsing into the other. Polling
+    the same feed twice still produces the same event_id, and downstream MERGE collapses the
+    duplicate instead of creating a second row.
     """
-    return hashlib.sha256(f"news.article.ingested:{doc_id}".encode()).hexdigest()
+    return hashlib.sha256(f"{event_type}:{doc_id}".encode()).hexdigest()

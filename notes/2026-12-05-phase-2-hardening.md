@@ -9,6 +9,7 @@ fails CI.
 - [x] 1. `ingest/gdelt_doc.py`: DOC 2.0 poller with quota-aware backoff, same event shape.
 - [x] 2. `ingest/fulltext.py`: trafilatura extraction, robots/allowlist guard, metadata-only degradation.
 - [x] 3. Avro schemas for the remaining events + BACKWARD compatibility check in CI.
+- [x] 3b. Press-release topic landed in bronze with a typed payload.
 - [ ] 4. Consumer idempotency: document/verify event_id dedup on the bronze→silver boundary.
 - [ ] 5. Single `dlq` consumer that logs rejected records.
 - [ ] 6. Flink checkpoints moved to MinIO (incremental), recovery procedure documented.
@@ -176,6 +177,61 @@ must pre-register references and every client must resolve them); JSON Schema va
 (a second contract system at the same boundary); migrating the shipped article event to a
 record now (bronze/silver migration and replay for no exit criterion); defining all twelve
 event names up front (invented contracts).
+
+## 3b. Press-release topic landed in bronze
+
+**What it is** — the EC Press Corner adapter now emits `press-release.received` with the
+typed `PressReleasePayload` schema, while gov.uk keeps emitting `news.article.ingested`.
+The single Flink job consumes both topics in one statement set and writes two bronze tables.
+
+**Why we did it** — Phase 2's exit criterion names both article topics, and a typed schema
+that is never used end to end is not evidence. Keeping gov.uk on the news event preserves
+the Phase 1 replay contract; the event type is part of `event_id` so the two families can
+never collapse into one row.
+
+**What we implemented**
+
+- `ingest/events.py`: `build_press_release_event` returns a typed payload dict
+  (`body` from full text, `organization` null for now); `build_event` and the new builder
+  share `_envelope`. `event_id_for(doc_id, event_type=...)` now hashes the event type too.
+- `ingest/producer.py`: `SCHEMAS` maps event type to schema file; one lazy `AvroSerializer`
+  per event type; the Kafka topic is the event type; key is the payload `doc_id` for both
+  string and dict payloads; unknown event types fail fast.
+- `ingest/poll.py`: `BUILDERS` selects the press-release builder for `ec_press_corner`;
+  `collect_events` takes a `builder` argument so tests can keep using the news builder.
+- `flink/jobs/bronze_writer/bronze_writer.sql`: pipeline renamed `bronze-writer`; second
+  table `bronze.press_releases_raw` with a ROW payload; second Kafka source on
+  `press-release.received` (group `flink-bronze-press-releases`); both inserts inside
+  `BEGIN STATEMENT SET; ... END;` so they share one job and one checkpoint cycle.
+- Tests: typed event shape and replay stability, producer schema map/key/unknown type,
+  poll keeps gov.uk on the news event, and a static guard that the bronze job declares both
+  topics and the statement set.
+
+**Proof**
+
+    make ingest INGEST_ARGS="--limit 2"
+    ec_press_corner: read=2 unique=2 duplicates=0 emitted=2 fulltext_ok=2 ...
+    gov_uk: read=2 unique=2 duplicates=0 emitted=2 fulltext_ok=2 ...
+
+    make bronze
+    bronze: checkpoint completed (job 8297eb34f8e04438487736dcfe73a648)
+
+Spark, on the new table:
+
+    press_rows  press_unique
+    2           2
+    doc_id=557c787a...  body_chars=1399  fetch_status=ok
+    doc_id=6c73db2d...  body_chars=4032  fetch_status=ok
+
+`payload` is a real struct in Iceberg (Spark reads `payload.doc_id`, `payload.body`), so the
+typed Avro contract survives the whole landing path. Re-running the same ingest appended two
+more rows with the same identities (`4 rows / 2 unique`), which is the expected at-least-once
+bronze behaviour; the deterministic event_id is what makes the replay harmless downstream.
+
+**One failure and its fix** — the first submission failed to parse at
+`payload ROW<... language STRING ...>`: `LANGUAGE` is reserved in Flink SQL. Quoting the
+column as `` `language` `` (both the Iceberg table and the Kafka source) fixed it, and the
+stack test now guards the quoting.
 
 ## Evidence and follow-ups
 

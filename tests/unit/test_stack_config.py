@@ -49,3 +49,14 @@ def test_smoke_sql_is_replay_safe_and_asserts_rows():
     assert "SMOKE_OK:" in flink_sql
     assert "SET 'table.dml-sync' = 'true'" in flink_sql
     assert "INSERT OVERWRITE iceberg.silver.smoke_probe" in spark_sql
+
+
+def test_bronze_job_lands_both_event_families_in_one_statement_set():
+    sql = (ROOT / "flink" / "jobs" / "bronze_writer" / "bronze_writer.sql").read_text()
+    assert "iceberg.bronze.news_articles_raw" in sql
+    assert "iceberg.bronze.press_releases_raw" in sql
+    assert "'topic' = 'news.article.ingested'" in sql
+    assert "'topic' = 'press-release.received'" in sql
+    assert "BEGIN STATEMENT SET;" in sql
+    # FLINK SQL reserves LANGUAGE, so it must be quoted inside the typed payload.
+    assert "`language` STRING" in sql

@@ -9,7 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -17,12 +17,18 @@ from typing import Any
 import httpx
 
 from ingest.config import Settings
-from ingest.events import build_event
+from ingest.events import build_event, build_press_release_event
 from ingest.feeds import SOURCES, FeedEntry, parse_feed
 from ingest.fulltext import FulltextFetcher
 from ingest.producer import Publisher, build_publisher
 
 USER_AGENT = "team1-data-ingest/0.1 (WriteOps data plane)"
+
+# Source-specific event builders. gov.uk publishes news articles; the EC Press Corner
+# publishes press releases, which carry a typed Avro payload.
+BUILDERS: dict[str, Callable[..., dict[str, Any]]] = {
+    "ec_press_corner": build_press_release_event,
+}
 
 
 @dataclass(slots=True)
@@ -52,12 +58,13 @@ def collect_events(
     *,
     ingested_at: datetime,
     seen: set[str],
+    builder: Callable[..., dict[str, Any]] = build_event,
 ) -> tuple[list[dict[str, Any]], int]:
     """Build events, dropping entries whose event_id was already produced in this run."""
     events: list[dict[str, Any]] = []
     duplicates = 0
     for entry in entries:
-        event = build_event(entry, ingested_at=ingested_at)
+        event = builder(entry, ingested_at=ingested_at)
         if event["event_id"] in seen:
             duplicates += 1
             continue
@@ -101,7 +108,10 @@ def run(
                         stats.fulltext_failed += 1
                     enriched.append(entry)
                 entries = enriched
-            events, stats.duplicates = collect_events(entries, ingested_at=ingested_at, seen=seen)
+            builder = BUILDERS.get(name, build_event)
+            events, stats.duplicates = collect_events(
+                entries, ingested_at=ingested_at, seen=seen, builder=builder
+            )
             stats.unique = len(events)
             if publisher is None:
                 for event in events:
