@@ -30,6 +30,19 @@ the daily quality and hourly trend marts. `make gold-loop` runs seed → silver 
 `make maintain` compacts Iceberg files and expires snapshots older than
 `ICEBERG_RETENTION_DAYS` (default 7); `cron/` holds the scheduled wrapper.
 
+`make gx` runs the two Great Expectations suites (bronze envelope validity and gold
+split/leakage invariants) and fails on a leak; `make contracts` validates the versioned YAML
+contracts for both gold tables. `make test-integration` runs both against the live stack, plus
+REST probes.
+
+`make monitoring` starts Prometheus and Grafana behind the optional `monitoring` Compose
+profile and a host-side exporter on port 9108. The dashboard shows ingest freshness (alert
+above 35 minutes), DLQ depth, gold row counts, consumer lag and checkpoint duration.
+`make metrics` runs the exporter in the foreground; `make monitoring-down` stops the profile.
+
+`cron/batch.cron` schedules ingest every 5 minutes, the batch layer every 10 minutes, and
+Iceberg maintenance nightly. Each script takes a non-blocking lock; see `cron/README.md`.
+
 ## Constraints
 
 - One engine resident: Flink (bronze). Spark runs on-demand.

@@ -1,0 +1,12 @@
+# WriteOps Team 1 host schedule.
+#
+# Install with `crontab -e` as the user that owns the checkout. Replace /path/to/team1-data
+# with the real checkout path. Scripts take non-blocking locks, so an overlapping tick is
+# skipped instead of stacking work.
+#
+# Demo cadence: every 5 minutes is aggressive for full-text extraction. Relax it if the VM
+# or the upstream feeds complain.
+
+*/5 * * * * /path/to/team1-data/cron/ingest.sh >> /path/to/team1-data/cron/ingest.log 2>&1
+7-59/10 * * * * /path/to/team1-data/cron/batch.sh >> /path/to/team1-data/cron/batch.log 2>&1
+17 3 * * * /path/to/team1-data/cron/iceberg-maintenance.sh >> /path/to/team1-data/cron/maintenance.log 2>&1

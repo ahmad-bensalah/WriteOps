@@ -85,3 +85,35 @@ def test_bronze_job_lands_feedback_and_the_makefile_exposes_the_gold_loop():
     assert "GOLD_CUTOFF ?=" in makefile
     assert "JUDGE_MODEL ?=" in makefile
     assert "ICEBERG_RETENTION_DAYS ?=" in makefile
+
+
+def test_monitoring_stack_is_optional_and_provisioned():
+    compose = yaml.safe_load((ROOT / "deploy" / "compose" / "docker-compose.yml").read_text())
+    services = compose["services"]
+    for name in ("prometheus", "grafana"):
+        assert name in services
+        assert "monitoring" in services[name]["profiles"]
+    assert services["prometheus"]["image"].startswith("prom/prometheus:")
+    assert services["grafana"]["image"].startswith("grafana/grafana:")
+    grafana_mounts = " ".join(services["grafana"]["volumes"])
+    assert "provisioning" in grafana_mounts
+    assert "dashboards" in grafana_mounts
+
+    dashboard = ROOT / "deploy" / "monitoring" / "grafana" / "dashboards" / "writeops.json"
+    panels = yaml.safe_load(dashboard.read_text())["panels"]
+    assert len(panels) >= 5
+    titles = {panel["title"] for panel in panels}
+    assert "Ingest freshness" in titles
+    assert "DLQ messages" in titles
+
+
+def test_makefile_exposes_metrics_and_monitoring_targets():
+    makefile = MAKEFILE.read_text()
+    for target in ("metrics:", "monitoring:", "monitoring-down:"):
+        assert target in makefile
+    assert "--profile monitoring" in makefile
+    assert "observability.exporter" in makefile
+    assert "deploy/jars/.metrics.log" in makefile
+    assert "cron/ingest.sh" in (ROOT / "cron" / "batch.cron").read_text()
+    assert "cron/batch.sh" in (ROOT / "cron" / "batch.cron").read_text()
+    assert "test-integration: gx contracts" in MAKEFILE.read_text()

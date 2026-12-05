@@ -1,16 +1,17 @@
 # PROGRESS.md — team1-data
 
 **Updated:** 2026-12-05
-**Phase:** 3 — complete; Phase 4 next
-**Status:** Both dataset tables are live and proven reproducible: `gold.correction_training_set`
-holds 14 train rows and `gold.llm_eval_set` holds 6 eval rows from a 2026-11-15 cutoff, with
-zero article overlap and `max(train.created_at) < min(eval.created_at)`. Two consecutive runs
-returned identical counts, and `VERSION AS OF` a recorded snapshot reproduces the training
-dataset exactly. The quality and trend marts are populated (20 daily rows, 9 hourly rows) and
-idempotent; Iceberg compaction plus snapshot expiry runs through `make maintain` and a locked
-cron wrapper. Because no Team 2/3 annotation UI exists, the rows come from a deterministic seed
-tool that marks every label as non-human and exercises the same event contracts a real UI will
-use. Phase 2 remains closed from a clean state, including the TaskManager restart drill.
+**Phase:** 4 — complete; Phase 5 next
+**Status:** The quality and observability layer is live. Two Great Expectations suites guard the
+bronze envelope and the gold split; the gold suite fails the build when a future-dated row is
+injected (`make gx GX_INJECT_LEAKAGE=1` exits 2 with `FAIL train before eval`). Both gold tables
+have versioned YAML contracts validated in `make verify`. A host exporter reports ingest
+freshness, consumer lag, DLQ depth, checkpoint duration and gold row counts; Prometheus scrapes
+it and Grafana provisions one dashboard with the 35-minute freshness threshold. The host cron
+schedule covers ingest, the batch layer and Iceberg maintenance, and `make test-integration`
+wraps the gates plus live REST probes. Phase 3 datasets remain at 14 train / 6 eval with
+disjoint time windows and snapshot reproducibility; Phase 2's clean-state and restart drills
+still hold.
 
 ## Current state
 
@@ -49,6 +50,17 @@ use. Phase 2 remains closed from a clean state, including the TaskManager restar
   deterministic demo seed. Latest evidence: silver news 20/20, silver feedback 20/20, gold
   train 14 / eval 6, quality daily 20, trends 9; replay stable; `make dlq` reported zero
   quarantined records (T1-AC1 dedup, T1-AC2 restart).
+- Quality gates: `make gx` runs two GX suites over a Spark-written Parquet extract
+  (bronze envelope, gold split/leakage). `GX_INJECT_LEAKAGE=1` injects a future row and fails
+  the run. `make contracts` validates `contracts/*.yml` against the gold column tuples.
+  `make test-integration` = GX + contracts + Iceberg/Flink REST probes.
+- Observability: `observability/exporter.py` serves `/metrics` on 9108 with freshness, four
+  consumer-group lags, DLQ depth, checkpoint duration/completed, and gold row counts.
+  `make monitoring` starts Prometheus 2.55.1 and Grafana 11.3.0 behind the `monitoring`
+  profile and the exporter; the provisioned dashboard (uid `writeops-phase4`) sets the
+  freshness panel to warn at 30 min and red at 35 min.
+- Scheduling: `cron/batch.cron` installs ingest every 5 min, batch every 10 min, and Iceberg
+  maintenance nightly; each wrapper holds a non-blocking flock.
 - Failure path: a schema/serialization failure is published to `dlq` with the original event
   and the error, the run still exits non-zero, and `make dlq` prints counts by source/error
   through a throwaway consumer group.
@@ -99,6 +111,10 @@ use. Phase 2 remains closed from a clean state, including the TaskManager restar
 | 2026-12-05 | Judge configuration is pinned on every eval row; cost is a recorded token estimate | Leave the judge implicit; record cost in an external ledger | A different model or temperature is a different experiment, so the eval set must carry them. The token estimate (characters/4 × price) is auditable in the same row and clearly not a billed amount | 3 |
 | 2026-12-05 | Quality/trend marts are MERGEs partitioned by day; stale source rows are deleted first | Append-only aggregates; full partition overwrite | MERGE keeps reruns idempotent without rewriting whole partitions. The delete is required because MERGE ignores rows no longer present in the source, and a timestamp bug otherwise leaves stale aggregates forever | 3 |
 | 2026-12-05 | Iceberg maintenance runs as `make maintain` from a locked cron wrapper | Airflow DAG; manual runs only | PLAN names host cron/systemd for Team 1. A non-blocking flock keeps a slow compaction from overlapping the next tick, and retention is an env var | 3 |
+| 2026-12-05 | Exactly two GX suites over a Parquet extract written by Spark | A GX Spark/Iceberg datasource; a suite per table; assert bronze uniqueness | PLAN asks for exactly two suites and GX 0.18 has no first-class Iceberg source, so Spark materialises the sample and GX stays dependency-light. Bronze uniqueness is intentionally not asserted because bronze is append-only and dedup belongs to silver | 4 |
+| 2026-12-05 | Gold contracts are YAML files validated against the job's column tuples | Document contracts in a README; generate contracts from the tuples | A published file is the cross-team interface, and checking it against the implementation catches drift in either direction. Generated contracts would only restate the code | 4 |
+| 2026-12-05 | Metrics come from a host exporter scraped through `host.docker.internal`, with Grafana behind an optional profile | An in-cluster exporter; always-on Grafana; a bespoke metrics table in Iceberg | The exporter needs host-reachable Kafka/Flink/Iceberg endpoints and no extra image. A Compose profile keeps the default stack light, and the dashboard remains a demo surface rather than production monitoring | 4 |
+| 2026-12-05 | Host cron runs ingest, batch and maintenance as separate locked scripts | A single orchestrator process; systemd timers only | Three independent cadences map to the actual jobs, and a slow batch cannot block ingest. `flock -n` turns overlap into a skipped tick instead of a queue | 4 |
 
 ## Open risks / blockers
 
@@ -114,8 +130,15 @@ use. Phase 2 remains closed from a clean state, including the TaskManager restar
   not be used to benchmark a model. Real labels need the Team 2/3 review path.
 - The gold split is 14/6 from 20 seeded articles; it proves the mechanism, not statistical
   power. `article.reviewed` has a contract but no producer yet.
-- `make test-integration` is still absent from the §13 command contract; `make seed` now exists.
-- Grafana panel deferred to Phase 4 (see decision log).
+- `make test-integration` now exists and wraps GX, contracts and live REST probes.
+- The freshness panel's red state (age > 35 min) is configured but was not observed live:
+  proving it requires 35 minutes of silence, while the 5-minute cron is designed to prevent
+  that. The live value moved from 661.5 s to 14.1 s after a poll, which proves the metric path.
+- The dashboard's DLQ panel shows 20, the historical feedback quarantine from the
+  `created_at` type bug. The inspector does not consume evidence, so the count stays until the
+  topic is explicitly drained; the panel is honest rather than green.
+- The metrics exporter runs on the host and is not supervised by Compose; if the host process
+  dies, Prometheus marks the target down while the pipeline keeps running.
 - GDELT DOC 2.0 is throttled per source IP and this VM's shared NAT already returns 429;
   raw 15-minute file pulls are healthy and are the Phase 2 backbone.
 - Full-text extraction is host-specific: EC needs the document API, gov.uk works with
@@ -126,10 +149,8 @@ use. Phase 2 remains closed from a clean state, including the TaskManager restar
 
 ## Next action
 
-Phase 3 is complete: the gold datasets, the two marts, and maintenance are live and proven
-idempotent and time-travel reproducible. Start Phase 4 — exactly two Great Expectations suites
-(bronze envelope/schema validity and gold split/leakage invariants such as no future rows in
-train and no null snapshot), contract tests for the §13 command interface, and the
-observability layer (freshness alert if no ingest for > 35 min, consumer lag, DLQ counts).
-Close the remaining command-contract gap with `make test-integration`. See
-notes/2026-12-05-phase-3-gold-datasets.md.
+Phase 4 is complete: the two GX suites, the versioned contracts, the metrics exporter, the
+Grafana dashboard, the host schedule and `make test-integration` are in place. Start Phase 5 —
+the demo and fallback path: a single reproducible demo script, a recorded fallback dataset/snapshot
+if live ingest fails, and deliverable documentation that stands without the internal notes.
+See notes/2026-12-05-phase-4-quality-observability.md.

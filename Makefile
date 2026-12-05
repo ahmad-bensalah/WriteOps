@@ -32,7 +32,7 @@ HADOOP_RUNTIME_JAR := $(JARS_DIR)/hadoop-client-runtime-$(HADOOP_VERSION).jar
 KAFKA_CONNECTOR_JAR := $(JARS_DIR)/flink-sql-connector-kafka-3.3.0-1.20.jar
 AVRO_CONFLUENT_JAR := $(JARS_DIR)/flink-sql-avro-confluent-registry-1.20.5.jar
 
-.PHONY: up down logs ps init buckets catalog-db topics jars smoke smoke-flink smoke-spark reset hooks lint test verify ingest dlq seed ingest-gdelt bronze silver silver-feedback gold gold-metrics maintain gold-loop gx gx-extract contracts demo-skeleton
+.PHONY: up down logs ps init buckets catalog-db topics jars smoke smoke-flink smoke-spark reset hooks lint test verify ingest dlq seed ingest-gdelt bronze silver silver-feedback gold gold-metrics maintain gold-loop gx gx-extract contracts demo-skeleton metrics monitoring monitoring-down test-integration
 
 up: jars
 	$(COMPOSE) up -d --wait --wait-timeout 90
@@ -247,6 +247,30 @@ gx: gx-extract
 
 contracts:
 	uv run --frozen python -m quality.contracts
+
+test-integration: gx contracts
+	@curl -fsS "$${ICEBERG_REST_URI:-http://localhost:8181}/v1/config" > /dev/null
+	@curl -fsS "$${FLINK_REST_URL:-http://localhost:8082}/overview" > /dev/null
+	@echo "test-integration: stack, GX and contracts passed"
+
+metrics:
+	uv run --frozen python -m observability.exporter
+
+monitoring:
+	$(COMPOSE) --profile monitoring up -d prometheus grafana
+	@mkdir -p deploy/jars
+	@if [ -f /tmp/team1-data-metrics.pid ] && kill -0 "$$(cat /tmp/team1-data-metrics.pid)" 2>/dev/null; then \
+		echo "metrics exporter already running (pid $$(cat /tmp/team1-data-metrics.pid))"; \
+	else \
+		nohup uv run --frozen python -m observability.exporter > deploy/jars/.metrics.log 2>&1 & \
+		echo $$! > /tmp/team1-data-metrics.pid; \
+		echo "metrics exporter started (pid $$(cat /tmp/team1-data-metrics.pid))"; \
+	fi
+	@echo "prometheus http://localhost:9090  grafana http://localhost:3000"
+
+monitoring-down:
+	@if [ -f /tmp/team1-data-metrics.pid ]; then kill "$$(cat /tmp/team1-data-metrics.pid)" 2>/dev/null || true; rm -f /tmp/team1-data-metrics.pid; fi
+	$(COMPOSE) --profile monitoring stop prometheus grafana
 
 demo-skeleton: up
 	$(MAKE) run
