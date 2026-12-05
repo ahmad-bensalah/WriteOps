@@ -6,10 +6,12 @@
 SET 'execution.runtime-mode' = 'streaming';
 SET 'pipeline.name' = 'bronze-writer';
 SET 'parallelism.default' = '1';
--- Iceberg commits on checkpoint boundaries. Phase 1 keeps state in the JobManager (no
--- durable checkpoint store yet); Phase 2 moves checkpoints to MinIO and tests restore.
+-- Iceberg commits on checkpoint boundaries. Checkpoints are durable in MinIO
+-- (s3://warehouse/flink-checkpoints, RocksDB incremental) so a TaskManager restart can
+-- restore without replaying the whole topic.
 SET 'execution.checkpointing.interval' = '10s';
-SET 'execution.checkpointing.storage' = 'jobmanager';
+SET 'execution.checkpointing.storage' = 'filesystem';
+SET 'execution.checkpointing.dir' = 's3://warehouse/flink-checkpoints';
 
 CREATE CATALOG iceberg WITH (
   'type' = 'iceberg',

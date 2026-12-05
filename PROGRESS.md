@@ -3,15 +3,16 @@
 **Updated:** 2026-12-05
 **Phase:** 2 — Bronze streaming path hardening (in progress)
 **Status:** Phase 1 exit gate green from a clean state (`make reset` + `make demo-skeleton`
-→ 30 silver rows). Phase 2 tasks 1–3 are done: `ingest/gdelt_doc.py` fetches DOC 2.0 windows
+→ 30 silver rows). Phase 2 tasks 1–7 are done: `ingest/gdelt_doc.py` fetches DOC 2.0 windows
 with 5 s exponential backoff and a non-zero exit on persistent 429 (the live API is still
 throttled from this VM's shared NAT, so parsing is proven with mock transports);
 `ingest/fulltext.py` enriches allowlisted institutional pages with robots checks, an EC
-document-API adapter, and metadata-only degradation; and `schemas/avro/` now carries the
-envelope plus typed contracts for the five named events, gated by a BACKWARD compatibility
-check in the hook and `make verify`. The EC adapter now emits `press-release.received` with
-that typed payload into `bronze.press_releases_raw`, alongside gov.uk's news events, from one
-Flink job.
+document-API adapter, and metadata-only degradation; `schemas/avro/` carries the envelope plus
+typed contracts for the five named events, gated by a BACKWARD compatibility check; the EC
+adapter emits `press-release.received` into `bronze.press_releases_raw` beside gov.uk's news
+events from one Flink job; the single `dlq` is fed automatically on schema failure and read by
+`make dlq`; checkpoints are durable in MinIO with RocksDB incremental state; and the
+TaskManager kill/restore drill consumed the outage-window events once each (T1-AC2).
 
 ## Current state
 
@@ -35,15 +36,19 @@ Flink job.
   `fetch_status`/`fetch_error` and leaves a metadata-only row.
 - Streaming: `flink/jobs/bronze_writer/bronze_writer.sql` runs on the resident cluster,
   consumes `news.article.ingested` and `press-release.received` from earliest in one
-  statement set, checkpoints every 10 s to JobManager memory, and appends to
-  `iceberg.bronze.news_articles_raw` (payload string) and `iceberg.bronze.press_releases_raw`
-  (typed ROW payload, format v2). Iceberg commits on checkpoint boundaries; `make bronze`
-  waits for the first completed checkpoint.
+  statement set, checkpoints every 10 s to `s3://warehouse/flink-checkpoints` with the
+  RocksDB incremental backend, and appends to `iceberg.bronze.news_articles_raw` (payload
+  string) and `iceberg.bronze.press_releases_raw` (typed ROW payload, format v2). Iceberg
+  commits on checkpoint boundaries; `make bronze` waits for the first completed checkpoint.
 - Batch: `spark/jobs/silver_articles.py` parses the bronze payload, keeps the newest row per
   `event_id`, and MERGEs into `iceberg.silver.news_articles` (partitioned by event day).
 - End-to-end: `make run` = ingest → bronze → silver; `make demo-skeleton` = `make up` + run.
-  Latest evidence: silver 30 rows / 30 unique; bronze 166 append-only rows / 30 unique after
-  repeated polls (T1-AC1 dedup).
+  Latest evidence: silver 30 rows / 30 unique; bronze 124 news rows / 30 unique plus 10
+  press-release rows / 2 unique after replays, a DLQ drill and a TaskManager kill/restore
+  (T1-AC1 dedup, T1-AC2 restart).
+- Failure path: a schema/serialization failure is published to `dlq` with the original event
+  and the error, the run still exits non-zero, and `make dlq` prints counts by source/error
+  through a throwaway consumer group.
 - Data sources: Phase 1 uses licence-clean institutional feeds (notes/2026-12-05-datasource-candidates.md);
   GDELT raw 15-minute files are the Phase 2 backbone, DOC 2.0 only with backoff
   (`make ingest-gdelt`, 5 s exponential backoff, non-zero exit after four 429s).
@@ -78,6 +83,8 @@ Flink job.
 | 2026-12-05 | Resident Flink JobManager/TaskManager pair from Phase 1 | Keep throwaway `execution.target=local` containers | The skeleton must prove the streaming path the demo will use: earliest offsets, checkpoint clock, and Iceberg commits without a client attached. `make smoke` keeps the local throwaway path as a version-matrix check | 1 |
 | 2026-12-05 | Avro `event_time`/`ingested_at` as plain `long` epoch millis | `timestamp-millis` logical type | Flink 1.20 avro-confluent fails with "Unsupported to derive Schema for type: TIMESTAMP_LTZ(3)" when the table declares a timestamp; BIGINT is the portable boundary, converted in silver | 1 |
 | 2026-12-05 | Checkpoints stored in JobManager memory (10 s interval) | MinIO/S3 durable checkpoints now | Phase 1 only needs commits to happen; durable state and restore drills are Phase 2 work (T1-AC2). Bronze is at-least-once and silver deduplicates, so a lost checkpoint cannot corrupt silver | 1-2 |
+| 2026-12-05 | Checkpoints moved to MinIO with RocksDB incremental state; custom Flink image loads the S3 plugin | Keep JobManager-memory checkpoints; mount a host volume; switch to a non-S3 checkpoint store | T1-AC2 needs state that outlives the JobManager, and MinIO is already the canonical store. Incremental checkpoints require RocksDB. The stock Flink image keeps the S3 filesystem under `/opt/flink/opt` and loads only `/opt/flink/plugins`, so a two-line image is required | 2 |
+| 2026-12-05 | One `dlq` fed automatically on schema/serialization failure, read by a throwaway consumer | Per-topic DLQs; only log rejections; a resident DLQ consumer | PLAN fixes one DLQ topic, and a silent drop violates §10. The producer already knows the event identity, so quarantine is a small wrapper. A throwaway group on `make dlq` never consumes the evidence away and needs no extra service | 2 |
 | 2026-12-05 | Grafana bronze-count panel deferred to Phase 4 | Add Prometheus + Grafana in Phase 1; expose a bespoke metrics table | No Iceberg query datasource exists in the stack, and PLAN line 71 rejects an always-on monitoring stack. Phase 4 already owns Prometheus/Grafana with freshness, lag and DLQ metrics. Counts are printed by the pipeline and queryable with Spark | 1, 4 |
 | 2026-12-05 | GDELT DOC adapter backs off 5 s × 2 and fails the run after 4 attempts | Retry forever; treat 429 as an empty window; use a persistent cursor | The limit is per source IP and shared-NAT 429s are routine; failing loudly lets the scheduler retry the same window, and URL-derived identity makes re-fetching replay-safe. A cursor could skip data when a fetch fails | 2 |
 | 2026-12-05 | Full text fetched only for an institutional allowlist, after robots, with an EC document-API adapter | Fetch any article URL; store the RSS description as body; rely on trafilatura alone for EC pages | Publisher bodies are not licensed for storage or training, so only trusted hosts may be fetched; robots is respected but is not treated as a licence. EC detail pages are an Angular shell with no article HTML, so the Press Corner `api/documents` endpoint is the only reliable source of that text | 2 |
@@ -88,9 +95,13 @@ Flink job.
 
 - Clean-state Phase 1 gate passed: `make reset` + `make demo-skeleton` produced 30/30 silver
   rows from an empty stack (server restart interrupted the first demo after the bronze
-  checkpoint; re-running `make silver` finished it).
-- Flink checkpoints live in JobManager memory; a restart loses them and the job replays from
-  the last committed offset. Bronze tolerates duplicates, but T1-AC2 needs durable checkpoints.
+  checkpoint; re-running `make silver` finished it). Phase 2 has not yet had its own
+  clean-state re-run; do it before closing the phase.
+- Bronze is at-least-once by design: replays and restarts append rows, and only the unique
+  `event_id` count and silver are stable. Consumers must deduplicate on `event_id`.
+- Flink detects a dead TaskManager slowly (the job still read RUNNING ~25 s after `docker
+  kill`); the restore drill succeeds, but the demo should allow a checkpoint interval plus
+  heartbeat timeout before declaring recovery.
 - `make seed` and `make test-integration` are still absent from the §13 command contract.
 - Grafana panel deferred to Phase 4 (see decision log).
 - GDELT DOC 2.0 is throttled per source IP and this VM's shared NAT already returns 429;
@@ -102,9 +113,10 @@ Flink job.
 
 ## Next action
 
-Phase 2 remaining work: consumer idempotency on the bronze→silver boundary, a single `dlq`
-consumer, durable Flink checkpoints in MinIO, and the TaskManager kill/restore drill
-(T1-AC2). `press-release.received` now lands in bronze from the EC adapter
-(2 rows / 2 unique, typed body text, replay adds rows but not identities). The seven unnamed
-event contracts stay reserved until Team 2/3 name them. See
-notes/2026-12-05-phase-2-hardening.md and docs/event-contracts.md.
+Phase 2 is code-complete: tasks 1–7 are implemented and drilled, and `make verify` is green
+(69 tests, six schemas BACKWARD compatible). Close the phase with a clean-state run
+(`make reset` + `make demo-skeleton`, then `make dlq`), record the result in
+notes/2026-12-05-phase-2-hardening.md, and then start Phase 3 (silver/gold correction tables).
+The seven unnamed event contracts stay reserved until Team 2/3 name them; `make seed` and
+`make test-integration` remain open §13 gaps. See docs/event-contracts.md and
+notes/2026-12-05-phase-2-hardening.md.

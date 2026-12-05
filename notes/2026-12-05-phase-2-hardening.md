@@ -10,10 +10,10 @@ fails CI.
 - [x] 2. `ingest/fulltext.py`: trafilatura extraction, robots/allowlist guard, metadata-only degradation.
 - [x] 3. Avro schemas for the remaining events + BACKWARD compatibility check in CI.
 - [x] 3b. Press-release topic landed in bronze with a typed payload.
-- [ ] 4. Consumer idempotency: document/verify event_id dedup on the bronze→silver boundary.
-- [ ] 5. Single `dlq` consumer that logs rejected records.
-- [ ] 6. Flink checkpoints moved to MinIO (incremental), recovery procedure documented.
-- [ ] 7. TaskManager kill/restore drill: no duplicates after restore.
+- [x] 4. Consumer idempotency: document/verify event_id dedup on the bronze→silver boundary.
+- [x] 5. Single `dlq` consumer that logs rejected records.
+- [x] 6. Flink checkpoints moved to MinIO (incremental), recovery procedure documented.
+- [x] 7. TaskManager kill/restore drill: no duplicates after restore.
 
 ## 1. GDELT DOC 2.0 poller
 
@@ -232,6 +232,111 @@ bronze behaviour; the deterministic event_id is what makes the replay harmless d
 `payload ROW<... language STRING ...>`: `LANGUAGE` is reserved in Flink SQL. Quoting the
 column as `` `language` `` (both the Iceberg table and the Kafka source) fixed it, and the
 stack test now guards the quoting.
+
+## 4. Consumer idempotency on the bronze→silver boundary
+
+**What it is** — bronze is append-only and deliberately at-least-once: a replay, a restart, or
+a re-poll appends the event again. Silver is the deduplicating boundary. It keeps the newest
+row per `event_id` and MERGEs on that key, so the same event can arrive any number of times
+and the table still holds one row.
+
+**Why we did it** — Flink-to-Iceberg 2PC is an explicit non-goal (PLAN §2), so exactly-once
+must be recovered at the curated layer. Choosing a deterministic `event_id` at ingest is what
+makes the MERGE possible: without it, the same URL in two windows would look like two
+different articles.
+
+**What we implemented** — `spark/jobs/silver_sql.py` builds `MERGE INTO ... ON event_id` with
+`WHEN MATCHED AND source.ingested_at > target.ingested_at` and `WHEN NOT MATCHED INSERT`;
+`silver_articles.py` parses the bronze payload and ranks rows per event before the MERGE. The
+static tests assert the merge key and the replay condition, and the live drill below asserts
+the counts.
+
+**Proof** — after 122 bronze news rows (30 unique event_ids, from repeated identical polls),
+two consecutive `make silver` runs both reported `silver: rows=30 unique_event_ids=30`, and a
+direct Spark query returned `30 30`. Later, after the restart drill appended more bronze rows,
+silver stayed at 30/30.
+
+## 5. The single DLQ and its inspector
+
+**What it is** — one `dlq` topic for every rejected record, plus an inspector that reads it from
+the beginning and prints counts by source and by error. Rejections are published with the
+original event, its identity, the source, a timestamp, and the error text.
+
+**Why we did it** — a schema failure must not drop an event silently, and per-topic DLQ fan-out
+is out of scope. An inspector with a throwaway consumer group makes the count visible on
+demand without committing offsets, so nothing is consumed away before a human sees it.
+
+**What we implemented** — `ingest/dlq.py`: `build_dlq_message`, `publish_failure`, `summarize`,
+and `consume` (unique throwaway group per run, `auto.offset.reset=earliest`, no auto-commit,
+idle timeout). `ingest/producer.py` now catches a schema/serialization failure, quarantines the
+event on `dlq`, increments `rejected`, and `flush()` raises so the run still exits non-zero.
+`make dlq` runs the inspector.
+
+**Proof** — a synthetic `feedback.received` event (no schema is registered for it yet) was
+published through the real producer:
+
+    flush: 1 event(s) quarantined in dlq
+    dlq: messages=1 sources={"dlq-drill": 1}
+         errors={"no Avro schema registered for event type 'feedback.received'": 1}
+    - feedback.received dlq-drill dlq-drill-doc: no Avro schema registered ...
+
+## 6. Durable checkpoints in MinIO
+
+**What it is** — Flink's checkpoints now live in `s3://warehouse/flink-checkpoints` instead of
+JobManager memory, with the RocksDB state backend in incremental mode. A custom image
+(`deploy/flink/Dockerfile`) installs the S3 filesystem plugin that the stock image keeps in
+`/opt/flink/opt` but does not load.
+
+**Why we did it** — JobManager-memory checkpoints die with the JobManager, so T1-AC2 could
+never be tested. MinIO is already the canonical store, so checkpoints reuse its credentials and
+endpoint rather than adding a volume or a second storage system. RocksDB is required because
+incremental checkpoints are a RocksDB feature; the hashmap backend can only write full
+snapshots.
+
+**What we implemented** — Compose builds `team1-data/flink:1.20.5` from
+`deploy/flink/Dockerfile`, mounts `flink-statebackend-rocksdb-1.20.5.jar` and
+`frocksdbjni-6.20.3-ververica-2.0.jar`, and sets `state.backend.type=rocksdb`,
+`state.backend.incremental=true`, `state.checkpoints.dir=s3://warehouse/flink-checkpoints`,
+`s3.endpoint=http://minio:9000`, `s3.path.style.access=true` on both Flink services. The job's
+SQL sets `execution.checkpointing.storage=filesystem` and the same directory. Jar checksums are
+in `deploy/jars/SHA256SUMS` and `make jars` verifies them.
+
+**Proof** — after resubmission (`make bronze` → job `26dcc796e26e217bbdb6c0dfb6e7ddeb`), the
+checkpoint API reported `restored: 2, completed: 8`, and MinIO held
+`26dcc796.../chk-1/_metadata` (9.2 KiB). The directory listing is the recovery artifact; no
+local disk is involved.
+
+## 7. TaskManager kill/restore drill (T1-AC2)
+
+**What it is** — kill the only TaskManager mid-stream, publish events while the pipeline is
+down, restart the TaskManager, and prove the job resumes from the last checkpoint and consumes
+those events exactly once each.
+
+**Why we did it** — a checkpoint that is never restored is only a directory. T1-AC2 is
+explicitly a chaos test, and the failure mode it guards against is a silent gap: the job looks
+RUNNING but never reads what arrived during the outage.
+
+**What we implemented** — no new code; the drill uses `docker kill` / `docker start`, the Flink
+REST job timeline, and Spark counts filtered by `ingested_at`.
+
+**Proof**
+
+    baseline: news 122 rows / 30 unique; press 8 rows / 2 unique
+    docker kill team1-data-flink-taskmanager-1
+    make ingest INGEST_ARGS="--limit 2"   # 2 press + 2 news published while down
+    docker start team1-data-flink-taskmanager-1
+
+Flink's job timeline shows `RESTARTING 1796500257687` → `RUNNING 1796500258794`, and the
+checkpoint summary `restored: 2`. After recovery:
+
+    news 124 rows / 30 unique
+    press 10 rows / 2 unique
+    ingested_at >= drill start: news 2, press 2
+    make silver: rows=30 unique_event_ids=30
+
+The two events published during the outage appear once each, and silver is unchanged because
+the re-polled URLs have the same deterministic event_id. Bronze rows grow on replay by design;
+the unique counts and the silver table are the duplicate-free contract.
 
 ## Evidence and follow-ups
 

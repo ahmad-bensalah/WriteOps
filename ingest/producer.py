@@ -23,6 +23,7 @@ from confluent_kafka.schema_registry.avro import AvroSerializer
 from confluent_kafka.serialization import MessageField, SerializationContext
 
 from ingest.config import Settings
+from ingest.dlq import DLQ_TOPIC, publish_failure
 
 SCHEMA_DIR = Path(__file__).resolve().parents[1] / "schemas" / "avro"
 SCHEMAS = {
@@ -53,6 +54,7 @@ class KafkaEventPublisher:
         self._registry = SchemaRegistryClient({"url": settings.schema_registry_url})
         self._serializers: dict[str, AvroSerializer] = {}
         self._delivery_errors: list[str] = []
+        self.rejected = 0
         self._producer = Producer(
             {
                 "bootstrap.servers": settings.bootstrap_servers,
@@ -82,12 +84,21 @@ class KafkaEventPublisher:
 
     def publish(self, event: Mapping[str, Any]) -> None:
         topic = str(event["event_type"])
-        serializer = self._serializer_for(topic)
-        context = SerializationContext(topic, MessageField.VALUE)
+        try:
+            serializer = self._serializer_for(topic)
+            context = SerializationContext(topic, MessageField.VALUE)
+            value = serializer(dict(event), context)
+        except Exception as exc:  # noqa: BLE001 - quarantine, never drop silently
+            self.rejected += 1
+            try:
+                publish_failure(self._producer, dict(event), str(exc))
+            except Exception as dlq_exc:  # noqa: BLE001 - surface both failures
+                self._delivery_errors.append(f"dlq publish failed: {dlq_exc}")
+            return
         self._producer.produce(
             topic,
             key=_key_for(event),
-            value=serializer(dict(event), context),
+            value=value,
             on_delivery=self._on_delivery,
         )
         # Serve delivery callbacks without blocking the poll loop.
@@ -99,6 +110,8 @@ class KafkaEventPublisher:
             raise PublisherError(f"{remaining} message(s) were not delivered within {timeout}s")
         if self._delivery_errors:
             raise PublisherError("; ".join(self._delivery_errors[:5]))
+        if self.rejected:
+            raise PublisherError(f"{self.rejected} event(s) quarantined in {DLQ_TOPIC}")
 
 
 def build_publisher(settings: Settings) -> KafkaEventPublisher:

@@ -7,6 +7,8 @@ x-flink-libs: &flink-libs
   - "../jars/hadoop-client-runtime-3.3.6.jar:/opt/flink/lib/hadoop-client-runtime.jar:ro"
   - "../jars/flink-sql-connector-kafka-3.3.0-1.20.jar:/opt/flink/lib/flink-sql-connector-kafka.jar:ro"
   - "../jars/flink-sql-avro-confluent-registry-1.20.5.jar:/opt/flink/lib/flink-sql-avro-confluent-registry.jar:ro"
+  - "../jars/flink-statebackend-rocksdb-1.20.5.jar:/opt/flink/lib/flink-statebackend-rocksdb.jar:ro"
+  - "../jars/frocksdbjni-6.20.3-ververica-2.0.jar:/opt/flink/lib/frocksdbjni.jar:ro"
   - "../../flink/jobs:/job:ro"
 
 services:
@@ -101,7 +103,10 @@ services:
       - "8181:8181"
 
   flink-jobmanager:
-    image: flink:1.20.5-scala_2.12-java17
+    image: team1-data/flink:1.20.5
+    build:
+      context: ../..
+      dockerfile: deploy/flink/Dockerfile
     command: jobmanager
     depends_on:
       redpanda:
@@ -115,6 +120,11 @@ services:
         jobmanager.rpc.address: flink-jobmanager
         jobmanager.memory.process.size: 1024m
         rest.address: 0.0.0.0
+        state.backend.type: rocksdb
+        state.backend.incremental: true
+        state.checkpoints.dir: s3://warehouse/flink-checkpoints
+        s3.endpoint: http://minio:9000
+        s3.path.style.access: true
       AWS_REGION: us-east-1
       AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-admin}
       AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-password123}
@@ -123,7 +133,10 @@ services:
     volumes: *flink-libs
 
   flink-taskmanager:
-    image: flink:1.20.5-scala_2.12-java17
+    image: team1-data/flink:1.20.5
+    build:
+      context: ../..
+      dockerfile: deploy/flink/Dockerfile
     command: taskmanager
     depends_on:
       - flink-jobmanager
@@ -132,6 +145,8 @@ services:
         jobmanager.rpc.address: flink-jobmanager
         taskmanager.memory.process.size: 1536m
         taskmanager.numberOfTaskSlots: 2
+        s3.endpoint: http://minio:9000
+        s3.path.style.access: true
       AWS_REGION: us-east-1
       AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-admin}
       AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-password123}

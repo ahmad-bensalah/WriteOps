@@ -25,7 +25,7 @@ HADOOP_RUNTIME_JAR := $(JARS_DIR)/hadoop-client-runtime-$(HADOOP_VERSION).jar
 KAFKA_CONNECTOR_JAR := $(JARS_DIR)/flink-sql-connector-kafka-3.3.0-1.20.jar
 AVRO_CONFLUENT_JAR := $(JARS_DIR)/flink-sql-avro-confluent-registry-1.20.5.jar
 
-.PHONY: up down logs ps init buckets catalog-db topics jars smoke smoke-flink smoke-spark reset hooks lint test verify ingest ingest-gdelt bronze silver demo-skeleton
+.PHONY: up down logs ps init buckets catalog-db topics jars smoke smoke-flink smoke-spark reset hooks lint test verify ingest dlq ingest-gdelt bronze silver demo-skeleton
 
 up: jars
 	$(COMPOSE) up -d --wait --wait-timeout 90
@@ -69,6 +69,9 @@ topics:
 
 ingest:
 	uv run --frozen python -m ingest.poll $(INGEST_ARGS)
+
+dlq:
+	uv run --frozen python -m ingest.dlq $(DLQ_ARGS)
 
 ingest-gdelt:
 	uv run --frozen python -m ingest.gdelt_doc \
@@ -185,7 +188,9 @@ jars:
 	done
 	@for spec in \
 		"flink-sql-connector-kafka-3.3.0-1.20.jar|org/apache/flink/flink-sql-connector-kafka/3.3.0-1.20" \
-		"flink-sql-avro-confluent-registry-1.20.5.jar|org/apache/flink/flink-sql-avro-confluent-registry/1.20.5"; do \
+		"flink-sql-avro-confluent-registry-1.20.5.jar|org/apache/flink/flink-sql-avro-confluent-registry/1.20.5" \
+		"flink-statebackend-rocksdb-1.20.5.jar|org/apache/flink/flink-statebackend-rocksdb/1.20.5" \
+		"frocksdbjni-6.20.3-ververica-2.0.jar|com/ververica/frocksdbjni/6.20.3-ververica-2.0"; do \
 		jar="$${spec%%|*}"; dir="$${spec##*|}"; \
 		if [ ! -s "$(JARS_DIR)/$$jar" ]; then \
 			echo "downloading $$jar"; \

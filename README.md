@@ -19,7 +19,8 @@ Ingestion -> Redpanda (Avro) -> Flink (one bronze writer) -> MinIO + Iceberg -> 
 polls the GDELT DOC 2.0 API with backoff (`GDELT_QUERY`, `GDELT_WINDOW_MINUTES`, `GDELT_ARGS`).
 Article bodies are fetched only for allowlisted institutional hosts, after robots.txt; pass
 `--no-fulltext` to publish metadata only. A failed fetch keeps the row and records
-`fetch_status`/`fetch_error`.
+`fetch_status`/`fetch_error`. A record that cannot be serialized is quarantined on the single
+`dlq` topic; `make dlq` reports the quarantined counts and records without consuming them.
 
 ## Constraints
 
