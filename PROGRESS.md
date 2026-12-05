@@ -1,8 +1,12 @@
 # PROGRESS.md — team1-data
 
 **Updated:** 2026-12-05
-**Phase:** 1 — Walking skeleton (Phase 0 exit gate green)
-**Status:** Phase 0 complete: `make up` and `make smoke` pass from the running stack. Flink 1.20.5 writes and reads `bronze.smoke_probe`; Spark 3.5.10 reads it and writes `silver.smoke_probe` through the same REST catalog. Phase 1 not started.
+**Phase:** 1 — Walking skeleton (exit gate green on the running stack; clean-state rerun pending)
+**Status:** Phase 1 complete on the live stack. `make demo-skeleton` ingests EC Press Corner
+and gov.uk feeds through Redpanda, the resident Flink job writes `bronze.news_articles_raw`,
+and Spark MERGEs deduplicated rows into `silver.news_articles`. Replaying the poller leaves
+silver at 30 rows while bronze grows. The Grafana panel is deferred to Phase 4; a clean-state
+`make reset` demo was not run because it deletes volumes and needs approval.
 
 ## Current state
 
@@ -15,6 +19,22 @@
   - team1-data-postgres-1 — healthy (5432)
   - team1-data-minio-1 — healthy (9000 API, 9001 console); buckets `warehouse`, `landing`
   - team1-data-iceberg-rest-1 — up (8181 REST; JdbcCatalog on `iceberg_catalog`, S3FileIO → minio:9000)
+  - team1-data-flink-jobmanager-1 — up (REST 8082); team1-data-flink-taskmanager-1 — up
+- Ingest: `ingest/` implements one generic RSS/Atom adapter (EC Press Corner, gov.uk),
+  conservative URL normalization, `doc_id = sha256(normalized_url)`,
+  `event_id = sha256("news.article.ingested:" + doc_id)`, and an idempotent Avro producer.
+  `make ingest` exits 1 if any source fails; `--limit`/`--dry-run`/`--source` are supported.
+- Streaming: `flink/jobs/bronze_writer/bronze_writer.sql` runs on the resident cluster,
+  consumes `news.article.ingested` from earliest, checkpoints every 10 s to JobManager
+  memory, and appends to `iceberg.bronze.news_articles_raw` (format v2). Iceberg commits on
+  checkpoint boundaries; `make bronze` waits for the first completed checkpoint.
+- Batch: `spark/jobs/silver_articles.py` parses the bronze payload, keeps the newest row per
+  `event_id`, and MERGEs into `iceberg.silver.news_articles` (partitioned by event day).
+- End-to-end: `make run` = ingest → bronze → silver; `make demo-skeleton` = `make up` + run.
+  Latest evidence: silver 30 rows / 30 unique; bronze 166 append-only rows / 30 unique after
+  repeated polls (T1-AC1 dedup).
+- Data sources: Phase 1 uses licence-clean institutional feeds (notes/2026-12-05-datasource-candidates.md);
+  GDELT raw 15-minute files are the Phase 2 backbone, DOC 2.0 only with backoff.
 - Postgres databases: `writeops_app` (application), `iceberg_catalog` (Iceberg JDBC metadata).
 - Redpanda topics: `news.article.ingested`, `press-release.received`, `feedback.received`,
   `article.reviewed` (3 partitions each), `dlq` (1 partition).
@@ -42,21 +62,29 @@
 | 2026-12-05 | REST catalog via tabulario/iceberg-rest:1.6.0 (JDBC Postgres) | apache/iceberg-rest-fixture (in-memory SQLite); Lakekeeper; Polaris | Smallest Postgres-backed server that survives restarts; no auth/migration service needed in Phase 0 | 0 |
 | 2026-12-05 | Hadoop client 3.3.6 (api + runtime) added to the Flink smoke classpath | Bundle Hadoop in a custom Flink image; switch the catalog to a non-Hadoop REST client | The Iceberg REST client loads `HadoopConfigurable`; the official Flink image ships no Hadoop classes. Mounting the shaded client jars keeps the stock image | 0 |
 | 2026-12-05 | Smoke jobs run in throwaway containers with `execution.target=local` and `-Dblob.server.port=0` | Add a resident Flink JobManager/TaskManager pair now | Phase 0 only needs to prove the version matrix; the image pins blob port 6124, which its own embedded gateway already occupies. Phase 1 introduces the long-running cluster | 0-1 |
+| 2026-12-05 | Phase 1 ingests licence-clean institutional feeds (EC Press Corner, gov.uk Atom) before GDELT | GDELT DOC first as PLAN words it; DLT-and-retry DOC; commercial news API | GDELT DOC returned 429 from this VM's shared NAT on the first request, and GDELT carries no article bodies. The institutional feeds give reusable text, stable IDs, and a second register; the generic adapter means GDELT raw files arrive as another parser | 1-2 |
+| 2026-12-05 | Resident Flink JobManager/TaskManager pair from Phase 1 | Keep throwaway `execution.target=local` containers | The skeleton must prove the streaming path the demo will use: earliest offsets, checkpoint clock, and Iceberg commits without a client attached. `make smoke` keeps the local throwaway path as a version-matrix check | 1 |
+| 2026-12-05 | Avro `event_time`/`ingested_at` as plain `long` epoch millis | `timestamp-millis` logical type | Flink 1.20 avro-confluent fails with "Unsupported to derive Schema for type: TIMESTAMP_LTZ(3)" when the table declares a timestamp; BIGINT is the portable boundary, converted in silver | 1 |
+| 2026-12-05 | Checkpoints stored in JobManager memory (10 s interval) | MinIO/S3 durable checkpoints now | Phase 1 only needs commits to happen; durable state and restore drills are Phase 2 work (T1-AC2). Bronze is at-least-once and silver deduplicates, so a lost checkpoint cannot corrupt silver | 1-2 |
+| 2026-12-05 | Grafana bronze-count panel deferred to Phase 4 | Add Prometheus + Grafana in Phase 1; expose a bespoke metrics table | No Iceberg query datasource exists in the stack, and PLAN line 71 rejects an always-on monitoring stack. Phase 4 already owns Prometheus/Grafana with freshness, lag and DLQ metrics. Counts are printed by the pipeline and queryable with Spark | 1, 4 |
 
 ## Open risks / blockers
 
+- Clean-state Phase 1 gate not re-run: `make reset` deletes volumes and AGENTS.md §16 requires
+  explicit approval. The running stack proves flow, replay and `make demo-skeleton`.
+- Flink checkpoints live in JobManager memory; a restart loses them and the job replays from
+  the last committed offset. Bronze tolerates duplicates, but T1-AC2 needs durable checkpoints.
+- `make seed` and `make test-integration` are still absent from the §13 command contract.
+- Grafana panel deferred to Phase 4 (see decision log).
 - GDELT DOC 2.0 is throttled per source IP and this VM's shared NAT already returns 429;
-  Phase 1 must not depend on DOC API warmth. Raw 15-minute file pulls are healthy.
-- `make smoke` runs Flink with `execution.target=local` in a throwaway container, not the
-  long-running cluster; Phase 1 must re-point it and prove the resident path.
-- `make seed`, `make run`, `make demo-skeleton`, `make test-integration` are absent from the
-  §13 command contract until their code exists.
+  raw 15-minute file pulls are healthy and are the Phase 2 backbone.
 - Gold tables require a correction-capture contract with Team 2/3; no annotation UI yet.
 
 ## Next action
 
-Start Phase 1 (walking skeleton): an RSS poller that normalizes the URL, computes
-`doc_id = sha256(normalized_url)`, and emits one `news.article.ingested` event through an
-idempotent Avro producer; then the Flink bronze writer and Spark silver MERGE, with
-`make demo-skeleton` replaying it. See PLAN.md §Phase 1 and
-notes/2026-12-05-datasource-candidates.md for source choices.
+Phase 2 (bronze hardening): add `ingest/gdelt_doc.py` with quota-aware backoff and the raw
+15-minute GKG file poller using `lastupdate.txt`, full-text fetch with a ToS/robots guard and
+metadata-only degradation, Avro schemas for the remaining events, a single `dlq` consumer,
+and durable Flink checkpoints in MinIO followed by the TaskManager kill/restore drill
+(T1-AC2). Before Phase 2, optionally approve `make reset && make demo-skeleton` for the
+clean-state Phase 1 gate.

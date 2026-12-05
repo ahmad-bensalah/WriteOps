@@ -10,8 +10,12 @@ Ingestion -> Redpanda (Avro) -> Flink (one bronze writer) -> MinIO + Iceberg -> 
     uv sync          # create .venv with Python 3.11 (uv-managed)
     make hooks       # enable the tracked git hooks
     make up          # stack + buckets + topics + iceberg_catalog
-    make smoke       # Flink -> Iceberg bronze, Spark bronze -> silver
+    make demo-skeleton   # ingest -> bronze -> silver, waits for the first checkpoint
+    make smoke       # version-matrix check: Flink -> Iceberg bronze, Spark bronze -> silver
     make ps
+
+`make run` is the same pipeline without starting the stack. `make ingest`, `make bronze` and
+`make silver` run one stage each; `INGEST_ARGS="--limit 2"` limits a poll.
 
 ## Constraints
 
@@ -39,9 +43,9 @@ Ingestion -> Redpanda (Avro) -> Flink (one bronze writer) -> MinIO + Iceberg -> 
 ## Layout
 
 - deploy/compose/ — docker-compose stack
-- ingest/ — GDELT RSS/DOC pollers + full-text fetch
+- ingest/ — feed adapters, URL normalization, Avro producer, poller
 - schemas/avro/ — event schemas + envelope
 - flink/jobs/bronze_writer/ — the one streaming job
-- spark/jobs/ — silver/gold batch
+- spark/jobs/ — silver/gold batch (silver_articles.py, silver_sql.py)
 - quality/gx/ — 2 Great Expectations suites
 - cron/ — host cron / systemd timers
