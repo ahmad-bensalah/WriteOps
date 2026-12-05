@@ -40,3 +40,4 @@ data/
 *.log
 
 deploy/jars/.smoke-*
+deploy/jars/.*.log

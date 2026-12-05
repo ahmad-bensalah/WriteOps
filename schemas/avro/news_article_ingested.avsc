@@ -1,0 +1,15 @@
+{
+  "type": "record",
+  "name": "NewsArticleIngested",
+  "namespace": "writeops.events",
+  "doc": "Envelope for the news.article.ingested event. Payload is a JSON document in Phase 1; Phase 2 replaces it with a typed record and enforces BACKWARD compatibility.",
+  "fields": [
+    {"name": "event_id", "type": "string", "doc": "sha256('news.article.ingested:' + doc_id); dedup key"},
+    {"name": "event_type", "type": "string", "doc": "Always news.article.ingested for this schema"},
+    {"name": "event_time", "type": "long", "doc": "Article publication time in UTC epoch milliseconds (no Avro logical type: Flink 1.20 avro-confluent cannot derive TIMESTAMP_LTZ)"},
+    {"name": "ingested_at", "type": "long", "doc": "Poller time in UTC epoch milliseconds (no Avro logical type)"},
+    {"name": "source", "type": "string", "doc": "Feed adapter name, e.g. ec_press_corner or gov_uk"},
+    {"name": "schema_version", "type": "int", "default": 1},
+    {"name": "payload", "type": "string", "doc": "JSON with doc_id, url, title, summary, published_at, language, section, feed_id"}
+  ]
+}

@@ -3,3 +3,5 @@ fc2e1f27d19a0842aa6e5942c1c9a8278dd84a90bb0f6a197d3141996b053536  iceberg-flink-
 81cdac61bf212e4274e6794a2bf15f73e5842985bebfac66f0daedf45360c4c5  iceberg-spark-runtime-3.5_2.12-1.7.2.jar
 f3d2347a6e1c6885d5bcfd4f60c3ac3810ec11068fc161e04329baabf412d963  hadoop-client-api-3.3.6.jar
 15f01bc804294df06d2effc87de363a83cf589f50558bdbf48f72541ad8de854  hadoop-client-runtime-3.3.6.jar
+1086f3eee73d727e234860fcd03adafc0d76f2fc70a25d39c36427693fff749d  flink-sql-connector-kafka-3.3.0-1.20.jar
+2716299e2ac1029bdf6332549075a2909703c1e85e23dc702e38ec2a906fc328  flink-sql-avro-confluent-registry-1.20.5.jar

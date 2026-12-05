@@ -1,5 +1,14 @@
 name: team1-data
 
+x-flink-libs: &flink-libs
+  - "../jars/iceberg-flink-runtime-1.20-1.7.2.jar:/opt/flink/lib/iceberg-flink-runtime.jar:ro"
+  - "../jars/iceberg-aws-bundle-1.7.2.jar:/opt/flink/lib/iceberg-aws-bundle.jar:ro"
+  - "../jars/hadoop-client-api-3.3.6.jar:/opt/flink/lib/hadoop-client-api.jar:ro"
+  - "../jars/hadoop-client-runtime-3.3.6.jar:/opt/flink/lib/hadoop-client-runtime.jar:ro"
+  - "../jars/flink-sql-connector-kafka-3.3.0-1.20.jar:/opt/flink/lib/flink-sql-connector-kafka.jar:ro"
+  - "../jars/flink-sql-avro-confluent-registry-1.20.5.jar:/opt/flink/lib/flink-sql-avro-confluent-registry.jar:ro"
+  - "../../flink/jobs:/job:ro"
+
 services:
   redpanda:
     image: redpandadata/redpanda:v24.3.1
@@ -17,13 +26,14 @@ services:
       - "0"
       - --check=false
       - --kafka-addr
-      - PLAINTEXT://0.0.0.0:9092
+      - PLAINTEXT://0.0.0.0:9092,EXTERNAL://0.0.0.0:19092
       - --advertise-kafka-addr
-      - PLAINTEXT://redpanda:9092
+      - PLAINTEXT://redpanda:9092,EXTERNAL://localhost:19092
       - --schema-registry-addr
       - 0.0.0.0:8081
     ports:
       - "9092:9092"
+      - "19092:19092"
       - "8081:8081"
       - "9644:9644"
     volumes:
@@ -89,6 +99,43 @@ services:
       JAVA_TOOL_OPTIONS: -Xmx768m
     ports:
       - "8181:8181"
+
+  flink-jobmanager:
+    image: flink:1.20.5-scala_2.12-java17
+    command: jobmanager
+    depends_on:
+      redpanda:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      iceberg-rest:
+        condition: service_started
+    environment:
+      FLINK_PROPERTIES: |
+        jobmanager.rpc.address: flink-jobmanager
+        jobmanager.memory.process.size: 1024m
+        rest.address: 0.0.0.0
+      AWS_REGION: us-east-1
+      AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-admin}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-password123}
+    ports:
+      - "8082:8081"
+    volumes: *flink-libs
+
+  flink-taskmanager:
+    image: flink:1.20.5-scala_2.12-java17
+    command: taskmanager
+    depends_on:
+      - flink-jobmanager
+    environment:
+      FLINK_PROPERTIES: |
+        jobmanager.rpc.address: flink-jobmanager
+        taskmanager.memory.process.size: 1536m
+        taskmanager.numberOfTaskSlots: 2
+      AWS_REGION: us-east-1
+      AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-admin}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-password123}
+    volumes: *flink-libs
 
 volumes:
   redpanda-data:

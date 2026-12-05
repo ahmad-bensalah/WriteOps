@@ -20,10 +20,12 @@ AWS_JAR := $(JARS_DIR)/iceberg-aws-bundle-$(ICEBERG_VERSION).jar
 SPARK_RUNTIME_JAR := $(JARS_DIR)/iceberg-spark-runtime-3.5_2.12-$(ICEBERG_VERSION).jar
 HADOOP_API_JAR := $(JARS_DIR)/hadoop-client-api-$(HADOOP_VERSION).jar
 HADOOP_RUNTIME_JAR := $(JARS_DIR)/hadoop-client-runtime-$(HADOOP_VERSION).jar
+KAFKA_CONNECTOR_JAR := $(JARS_DIR)/flink-sql-connector-kafka-3.3.0-1.20.jar
+AVRO_CONFLUENT_JAR := $(JARS_DIR)/flink-sql-avro-confluent-registry-1.20.5.jar
 
-.PHONY: up down logs ps init buckets catalog-db topics jars smoke smoke-flink smoke-spark reset hooks lint test verify
+.PHONY: up down logs ps init buckets catalog-db topics jars smoke smoke-flink smoke-spark reset hooks lint test verify ingest bronze silver demo-skeleton
 
-up:
+up: jars
 	$(COMPOSE) up -d --wait --wait-timeout 90
 	$(MAKE) init
 
@@ -62,6 +64,54 @@ topics:
 		fi; \
 	done
 	@docker exec team1-data-redpanda-1 rpk topic list
+
+ingest:
+	uv run --frozen python -m ingest.poll $(INGEST_ARGS)
+
+bronze: jars
+	@docker exec team1-data-flink-jobmanager-1 /opt/flink/bin/sql-client.sh \
+		-Dexecution.target=remote \
+		-Drest.address=localhost \
+		-f /job/bronze_writer/bronze_writer.sql 2>&1 | tee $(JARS_DIR)/.flink-bronze-submit.log
+	@if grep -q '\[ERROR\]' $(JARS_DIR)/.flink-bronze-submit.log; then \
+		echo "bronze: job submission failed, see $(JARS_DIR)/.flink-bronze-submit.log" >&2; exit 1; \
+	fi
+	@grep -q 'Job ID:' $(JARS_DIR)/.flink-bronze-submit.log \
+		|| { echo "bronze: no Job ID in submission output" >&2; exit 1; }
+	@job="$$(grep -o 'Job ID: [a-f0-9]*' $(JARS_DIR)/.flink-bronze-submit.log | awk '{print $$3}' | tail -1)"; \
+	for _ in $$(seq 1 30); do \
+		done_n="$$(curl -s "http://localhost:8082/jobs/$$job/checkpoints" | grep -o '"completed":[0-9]*' | head -1 | cut -d: -f2)"; \
+		if [ "$${done_n:-0}" -gt 0 ]; then \
+			echo "bronze: checkpoint completed (job $$job)"; exit 0; \
+		fi; \
+		sleep 2; \
+	done; \
+	echo "bronze: job $$job produced no checkpoint within 60 s" >&2; exit 1
+
+run: ingest bronze silver
+
+silver: jars
+	@set -o pipefail; docker run --rm --network $(COMPOSE_NETWORK) \
+		-e AWS_REGION=us-east-1 \
+		-e AWS_ACCESS_KEY_ID="$(MINIO_ROOT_USER)" \
+		-e AWS_SECRET_ACCESS_KEY="$(MINIO_ROOT_PASSWORD)" \
+		-e ICEBERG_REST_URI=http://iceberg-rest:8181 \
+		-e S3_ENDPOINT=http://minio:9000 \
+		-v "$(CURDIR)/$(SPARK_RUNTIME_JAR):/opt/spark/jars/iceberg-spark-runtime.jar:ro" \
+		-v "$(CURDIR)/$(AWS_JAR):/opt/spark/jars/iceberg-aws-bundle.jar:ro" \
+		-v "$(CURDIR)/spark/jobs:/jobs:ro" \
+		$(SPARK_IMAGE) /opt/spark/bin/spark-submit \
+			--master local[1] \
+			--conf spark.ui.enabled=false \
+			/jobs/silver_articles.py 2>&1 | tee $(JARS_DIR)/.silver.log
+	@if grep -qE 'Traceback|^[0-9-]+ [0-9:,]+ ERROR ' $(JARS_DIR)/.silver.log; then \
+		echo "silver: job failed, see $(JARS_DIR)/.silver.log" >&2; exit 1; \
+	fi
+	@grep -q 'silver: rows=' $(JARS_DIR)/.silver.log \
+		|| { echo "silver: no row counts in output" >&2; exit 1; }
+
+demo-skeleton: up
+	$(MAKE) run
 
 smoke: jars smoke-flink smoke-spark
 
@@ -125,6 +175,16 @@ jars:
 			echo "downloading $$jar"; \
 			curl -fsSL --retry 3 -o "$(JARS_DIR)/$$jar" \
 				"https://repo1.maven.org/maven2/org/apache/hadoop/$$dir/$(HADOOP_VERSION)/$$jar"; \
+		fi; \
+	done
+	@for spec in \
+		"flink-sql-connector-kafka-3.3.0-1.20.jar|org/apache/flink/flink-sql-connector-kafka/3.3.0-1.20" \
+		"flink-sql-avro-confluent-registry-1.20.5.jar|org/apache/flink/flink-sql-avro-confluent-registry/1.20.5"; do \
+		jar="$${spec%%|*}"; dir="$${spec##*|}"; \
+		if [ ! -s "$(JARS_DIR)/$$jar" ]; then \
+			echo "downloading $$jar"; \
+			curl -fsSL --retry 3 -o "$(JARS_DIR)/$$jar" \
+				"https://repo1.maven.org/maven2/$$dir/$$jar"; \
 		fi; \
 	done
 	@cd $(JARS_DIR) && sha256sum -c SHA256SUMS

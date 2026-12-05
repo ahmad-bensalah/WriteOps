@@ -1,0 +1,144 @@
+"""Fetch feeds, normalize entries and publish ingestion events.
+
+Phase 1 runs one pass per invocation; scheduling is a host cron/systemd concern (PLAN §2).
+Every failure is reported and produces a non-zero exit status so a scheduler can notice it.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any
+
+import httpx
+
+from ingest.config import Settings
+from ingest.events import build_event
+from ingest.feeds import SOURCES, FeedEntry, parse_feed
+from ingest.producer import Publisher, build_publisher
+
+USER_AGENT = "team1-data-ingest/0.1 (WriteOps data plane)"
+
+
+@dataclass(slots=True)
+class SourceStats:
+    source: str
+    read: int = 0
+    unique: int = 0
+    duplicates: int = 0
+    emitted: int = 0
+
+
+def fetch_feed(client: httpx.Client, url: str) -> bytes:
+    headers = {
+        "User-Agent": USER_AGENT,
+        "Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml",
+    }
+    response = client.get(url, headers=headers)
+    response.raise_for_status()
+    return response.content
+
+
+def collect_events(
+    entries: Iterable[FeedEntry],
+    *,
+    ingested_at: datetime,
+    seen: set[str],
+) -> tuple[list[dict[str, Any]], int]:
+    """Build events, dropping entries whose event_id was already produced in this run."""
+    events: list[dict[str, Any]] = []
+    duplicates = 0
+    for entry in entries:
+        event = build_event(entry, ingested_at=ingested_at)
+        if event["event_id"] in seen:
+            duplicates += 1
+            continue
+        seen.add(event["event_id"])
+        events.append(event)
+    return events, duplicates
+
+
+def run(
+    source_names: list[str],
+    *,
+    client: httpx.Client,
+    publisher: Publisher | None,
+    limit: int | None,
+    now: datetime | None = None,
+) -> tuple[list[SourceStats], list[str]]:
+    ingested_at = now or datetime.now(UTC)
+    seen: set[str] = set()
+    all_stats: list[SourceStats] = []
+    failures: list[str] = []
+
+    for name in source_names:
+        source = SOURCES[name]
+        stats = SourceStats(source=name)
+        try:
+            payload = fetch_feed(client, source.url)
+            entries = parse_feed(payload, source=name, language=source.language)
+            if limit is not None:
+                entries = entries[:limit]
+            stats.read = len(entries)
+            events, stats.duplicates = collect_events(entries, ingested_at=ingested_at, seen=seen)
+            stats.unique = len(events)
+            if publisher is None:
+                for event in events:
+                    print(json.dumps(event, ensure_ascii=False))
+            else:
+                for event in events:
+                    publisher.publish(event)
+            stats.emitted = len(events)
+        except Exception as exc:  # noqa: BLE001 - one bad feed must not hide the others
+            failures.append(f"{name}: {exc}")
+        all_stats.append(stats)
+
+    if publisher is not None:
+        publisher.flush()
+    return all_stats, failures
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Poll licence-clean feeds into Redpanda.")
+    parser.add_argument(
+        "--source",
+        choices=["all", *SOURCES],
+        default="all",
+        help="feed adapter to run (default: all)",
+    )
+    parser.add_argument("--limit", type=int, default=None, help="max entries per source")
+    parser.add_argument(
+        "--dry-run", action="store_true", help="print events to stdout instead of publishing"
+    )
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    source_names = list(SOURCES) if args.source == "all" else [args.source]
+
+    publisher = None if args.dry_run else build_publisher(Settings.from_env())
+    with httpx.Client(timeout=20.0, follow_redirects=True) as client:
+        stats, failures = run(
+            source_names,
+            client=client,
+            publisher=publisher,
+            limit=args.limit,
+        )
+
+    for item in stats:
+        print(
+            f"{item.source}: read={item.read} unique={item.unique} "
+            f"duplicates={item.duplicates} emitted={item.emitted}"
+        )
+    for failure in failures:
+        print(f"error: {failure}", file=sys.stderr)
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

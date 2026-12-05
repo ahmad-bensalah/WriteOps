@@ -3,6 +3,10 @@ name = "team1-data"
 version = "0.1.0"
 description = "WriteOps Team 1 data engineering: ingestion, bronze/silver/gold lakehouse."
 requires-python = ">=3.11,<3.12"
+dependencies = [
+    "confluent-kafka[avro]>=2.8,<3",
+    "httpx>=0.27,<1",
+]
 
 [dependency-groups]
 dev = [
@@ -20,3 +24,4 @@ select = ["E", "F", "I", "UP", "B"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
