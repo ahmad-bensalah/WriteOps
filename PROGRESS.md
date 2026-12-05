@@ -3,11 +3,13 @@
 **Updated:** 2026-12-05
 **Phase:** 2 — Bronze streaming path hardening (in progress)
 **Status:** Phase 1 exit gate green from a clean state (`make reset` + `make demo-skeleton`
-→ 30 silver rows). Phase 2 tasks 1–2 are done: `ingest/gdelt_doc.py` fetches DOC 2.0 windows
+→ 30 silver rows). Phase 2 tasks 1–3 are done: `ingest/gdelt_doc.py` fetches DOC 2.0 windows
 with 5 s exponential backoff and a non-zero exit on persistent 429 (the live API is still
-throttled from this VM's shared NAT, so parsing is proven with mock transports), and
+throttled from this VM's shared NAT, so parsing is proven with mock transports);
 `ingest/fulltext.py` enriches allowlisted institutional pages with robots checks, an EC
-document-API adapter, and metadata-only degradation on failure.
+document-API adapter, and metadata-only degradation; and `schemas/avro/` now carries the
+envelope plus typed contracts for the five named events, gated by a BACKWARD compatibility
+check in the hook and `make verify`.
 
 ## Current state
 
@@ -74,6 +76,7 @@ document-API adapter, and metadata-only degradation on failure.
 | 2026-12-05 | Grafana bronze-count panel deferred to Phase 4 | Add Prometheus + Grafana in Phase 1; expose a bespoke metrics table | No Iceberg query datasource exists in the stack, and PLAN line 71 rejects an always-on monitoring stack. Phase 4 already owns Prometheus/Grafana with freshness, lag and DLQ metrics. Counts are printed by the pipeline and queryable with Spark | 1, 4 |
 | 2026-12-05 | GDELT DOC adapter backs off 5 s × 2 and fails the run after 4 attempts | Retry forever; treat 429 as an empty window; use a persistent cursor | The limit is per source IP and shared-NAT 429s are routine; failing loudly lets the scheduler retry the same window, and URL-derived identity makes re-fetching replay-safe. A cursor could skip data when a fetch fails | 2 |
 | 2026-12-05 | Full text fetched only for an institutional allowlist, after robots, with an EC document-API adapter | Fetch any article URL; store the RSS description as body; rely on trafilatura alone for EC pages | Publisher bodies are not licensed for storage or training, so only trusted hosts may be fetched; robots is respected but is not treated as a licence. EC detail pages are an Angular shell with no article HTML, so the Press Corner `api/documents` endpoint is the only reliable source of that text | 2 |
+| 2026-12-05 | Publish contracts for the five named events; keep `news.article.ingested`'s JSON payload; reserve the other seven | Invent twelve event names now; migrate the shipped event to a typed payload; envelope via Schema Registry references | Only five events are named anywhere in PLAN or the cross-team section; inventing seven would be an unrequested contract. The new events had no wire data, so typed payloads are free; migrating the shipped one forces a bronze/silver migration with no Phase 2 exit benefit. Repeating the envelope and checking it is simpler than registry references | 2 |
 
 ## Open risks / blockers
 
@@ -93,7 +96,8 @@ document-API adapter, and metadata-only degradation on failure.
 
 ## Next action
 
-Phase 2 remaining work: Avro schemas for the remaining event types with a BACKWARD check in CI,
-consumer idempotency on the bronze→silver boundary, a single `dlq` consumer, and durable Flink
-checkpoints in MinIO followed by the TaskManager kill/restore drill (T1-AC2). See
-notes/2026-12-05-phase-2-hardening.md.
+Phase 2 remaining work: consumer idempotency on the bronze→silver boundary, a single `dlq`
+consumer, `press-release.received` landing in bronze (the target feed and typed schema exist
+but no producer emits it yet), durable Flink checkpoints in MinIO, and the TaskManager
+kill/restore drill (T1-AC2). The seven unnamed event contracts stay reserved until Team 2/3
+name them. See notes/2026-12-05-phase-2-hardening.md and docs/event-contracts.md.

@@ -206,5 +206,8 @@ lint:
 test:
 	uv run --frozen pytest tests/unit -q
 
-verify: lint test
+schema-check:
+	uv run --frozen python scripts/check_schemas.py
+
+verify: lint test schema-check
 	docker compose -f deploy/compose/docker-compose.yml config -q

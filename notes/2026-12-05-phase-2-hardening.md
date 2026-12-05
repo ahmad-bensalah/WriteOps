@@ -8,7 +8,7 @@ fails CI.
 
 - [x] 1. `ingest/gdelt_doc.py`: DOC 2.0 poller with quota-aware backoff, same event shape.
 - [x] 2. `ingest/fulltext.py`: trafilatura extraction, robots/allowlist guard, metadata-only degradation.
-- [ ] 3. Avro schemas for the remaining events + BACKWARD compatibility check in CI.
+- [x] 3. Avro schemas for the remaining events + BACKWARD compatibility check in CI.
 - [ ] 4. Consumer idempotency: document/verify event_id dedup on the bronze→silver boundary.
 - [ ] 5. Single `dlq` consumer that logs rejected records.
 - [ ] 6. Flink checkpoints moved to MinIO (incremental), recovery procedure documented.
@@ -111,6 +111,71 @@ rewrite a row when its `ingested_at` is newer, so older rows stay metadata-only 
 licence); using the RSS `description` as body text (it is a lede, and calling it full text would
 poison later splits); dropping rows when extraction fails (AGENTS §7 requires a metadata-only
 row and a visible count); a per-host parser library (one API adapter plus trafilatura is smaller).
+
+## 3. Avro contracts and a compatibility gate
+
+**What it is** — `schemas/avro/` now holds the canonical envelope plus one schema per event.
+Four inbound/outbound events get typed payload records; the already-shipped
+`news.article.ingested` keeps its JSON payload string. `scripts/check_schemas.py` parses every
+schema, proves its first six fields match the envelope, and checks BACKWARD compatibility
+against the same file at a git revision. The pre-commit hook and `make verify` both run it.
+
+**Why we did it** — Team 2 and Team 3 cannot emit `feedback.received`, `article.reviewed` or
+`quality.metric.calculated` without an exact contract. A compatibility check is also T1-AC5's
+proof: a type change must fail before it reaches a topic. Avro has no inheritance, and
+registering one schema that imports another requires Schema Registry references, so every
+event repeats the envelope and the checker enforces the repetition rather than a shared
+`$ref`. The four new events had no data on the wire, so they could start typed; migrating
+`news.article.ingested` would force a bronze table migration with no Phase 2 exit benefit.
+
+**What we implemented**
+
+- `schemas/avro/envelope.avsc`: `Envelope` with `event_id`, `event_type`, `event_time`,
+  `ingested_at`, `source`, `schema_version` (plain longs, default 1).
+- `press_release_received.avsc`, `feedback_received.avsc`, `article_reviewed.avsc`,
+  `quality_metric_calculated.avsc`: envelope fields plus a typed payload record
+  (`PressReleasePayload`, `FeedbackPayload`, `ArticleReviewedPayload`,
+  `QualityMetricPayload`). Nullable fields are `["null", T]` with `default: null`.
+- `scripts/check_schemas.py`: parses all schemas, compares the envelope prefix, and runs
+  `avro.compatibility.ReaderWriterCompatibilityChecker` with the new schema as reader and the
+  `--base` (default `HEAD`) schema as writer. `SCHEMA_COMPAT_ALLOW_BREAK=1` is the only escape
+  hatch, for a reviewed break.
+- `Makefile`: `schema-check` target; `verify: lint test schema-check` plus compose config.
+- `.githooks/pre-commit`: runs the checker before the unit suite.
+- `tests/unit/test_avro_contract.py`: every schema parses and repeats the envelope; the four
+  new payloads are records; an added nullable field passes; a type change and a new required
+  field fail; all five named events exist.
+- `docs/event-contracts.md`: envelope, topic/schema/producer/dedup table, payload fields,
+  compatibility policy. README links it.
+- Dev dependency `avro>=1.12,<2` added explicitly (it was only transitive through
+  `confluent-kafka[avro]`).
+
+**Why five events, not twelve** — PLAN says "12 events" but names only five. Defining seven
+more would invent a cross-team contract that Teams 2/3 have not asked for. The five named
+events are shipped; the rest stay reserved until their producers exist. Recorded in PROGRESS.
+
+**Proof**
+
+    $ make verify
+    58 passed
+    schema-check: 6 schemas valid, BACKWARD compatible with HEAD
+    docker compose ... config -q        # exit 0
+
+Negative test: changed `event_time` from `long` to `string` in `news_article_ingested.avsc`,
+then ran the checker:
+
+    schema-check: news_article_ingested.avsc: the first six fields must match envelope.avsc
+    schema-check: news_article_ingested.avsc: not BACKWARD compatible with HEAD:
+      reader type: string not compatible with writer type: long
+    exit=1
+
+The file was restored; `git status` clean for it.
+
+**Rejected alternatives** — one envelope schema with Schema Registry references (serializer
+must pre-register references and every client must resolve them); JSON Schema validation
+(a second contract system at the same boundary); migrating the shipped article event to a
+record now (bronze/silver migration and replay for no exit criterion); defining all twelve
+event names up front (invented contracts).
 
 ## Evidence and follow-ups
 

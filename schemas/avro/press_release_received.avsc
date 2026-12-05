@@ -1,0 +1,33 @@
+{
+  "type": "record",
+  "name": "PressReleaseReceived",
+  "namespace": "writeops.events",
+  "doc": "A press release or institutional announcement accepted for ingestion. Typed payload; the envelope fields are repeated verbatim from envelope.avsc.",
+  "fields": [
+    {"name": "event_id", "type": "string"},
+    {"name": "event_type", "type": "string"},
+    {"name": "event_time", "type": "long"},
+    {"name": "ingested_at", "type": "long"},
+    {"name": "source", "type": "string"},
+    {"name": "schema_version", "type": "int", "default": 1},
+    {
+      "name": "payload",
+      "type": {
+        "type": "record",
+        "name": "PressReleasePayload",
+        "fields": [
+          {"name": "doc_id", "type": "string", "doc": "sha256(normalized_url)"},
+          {"name": "url", "type": "string"},
+          {"name": "title", "type": "string"},
+          {"name": "body", "type": ["null", "string"], "default": null, "doc": "Extracted text; null when metadata-only"},
+          {"name": "published_at", "type": ["null", "string"], "default": null, "doc": "ISO-8601 UTC"},
+          {"name": "language", "type": "string"},
+          {"name": "organization", "type": ["null", "string"], "default": null},
+          {"name": "feed_id", "type": "string"},
+          {"name": "fetch_status", "type": "string", "default": "not_attempted"},
+          {"name": "fetch_error", "type": ["null", "string"], "default": null}
+        ]
+      }
+    }
+  ]
+}

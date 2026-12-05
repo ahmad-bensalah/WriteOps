@@ -48,7 +48,7 @@ Article bodies are fetched only for allowlisted institutional hosts, after robot
 
 - deploy/compose/ — docker-compose stack
 - ingest/ — feed adapters, URL normalization, Avro producer, poller
-- schemas/avro/ — event schemas + envelope
+- schemas/avro/ — event schemas + envelope (contracts documented in docs/event-contracts.md)
 - flink/jobs/bronze_writer/ — the one streaming job
 - spark/jobs/ — silver/gold batch (silver_articles.py, silver_sql.py)
 - quality/gx/ — 2 Great Expectations suites

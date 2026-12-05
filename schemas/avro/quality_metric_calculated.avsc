@@ -1,0 +1,30 @@
+{
+  "type": "record",
+  "name": "QualityMetricCalculated",
+  "namespace": "writeops.events",
+  "doc": "A quality score computed for an article by Team 3's evaluator. Scores are 0-1.",
+  "fields": [
+    {"name": "event_id", "type": "string"},
+    {"name": "event_type", "type": "string"},
+    {"name": "event_time", "type": "long"},
+    {"name": "ingested_at", "type": "long"},
+    {"name": "source", "type": "string"},
+    {"name": "schema_version", "type": "int", "default": 1},
+    {
+      "name": "payload",
+      "type": {
+        "type": "record",
+        "name": "QualityMetricPayload",
+        "fields": [
+          {"name": "metric_id", "type": "string"},
+          {"name": "article_id", "type": "string"},
+          {"name": "doc_id", "type": ["null", "string"], "default": null},
+          {"name": "calculated_at", "type": "long", "doc": "UTC epoch milliseconds"},
+          {"name": "quality_score", "type": "double", "doc": "0.0-1.0, never a percentage"},
+          {"name": "model_version", "type": "string"},
+          {"name": "dimensions", "type": ["null", {"type": "map", "values": "double"}], "default": null}
+        ]
+      }
+    }
+  ]
+}

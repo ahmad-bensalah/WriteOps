@@ -64,7 +64,14 @@ if [ "$compose_changed" = true ]; then
   docker compose "${args[@]}" config -q || fail "docker compose config validation failed"
 fi
 
-# 5. Run the unit suite once it exists.
+# 5. Enforce the Avro contract (envelope + BACKWARD compatibility with HEAD).
+if [ -d schemas/avro ]; then
+  command -v uv >/dev/null || fail "uv not found; install uv, then run: uv sync"
+  [ -x .venv/bin/python ] || fail "project environment missing; run: uv sync"
+  uv run --frozen --no-sync python scripts/check_schemas.py
+fi
+
+# 6. Run the unit suite once it exists.
 if [ -d tests/unit ] && [ -n "$(find tests/unit -name 'test_*.py' -print -quit)" ]; then
   command -v uv >/dev/null || fail "uv not found; install uv, then run: uv sync"
   [ -x .venv/bin/python ] || fail "project environment missing; run: uv sync"
