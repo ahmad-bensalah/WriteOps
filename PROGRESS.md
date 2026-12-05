@@ -1,12 +1,10 @@
 # PROGRESS.md — team1-data
 
 **Updated:** 2026-12-05
-**Phase:** 1 — Walking skeleton (exit gate green on the running stack; clean-state rerun pending)
-**Status:** Phase 1 complete on the live stack. `make demo-skeleton` ingests EC Press Corner
-and gov.uk feeds through Redpanda, the resident Flink job writes `bronze.news_articles_raw`,
-and Spark MERGEs deduplicated rows into `silver.news_articles`. Replaying the poller leaves
-silver at 30 rows while bronze grows. The Grafana panel is deferred to Phase 4; a clean-state
-`make reset` demo was not run because it deletes volumes and needs approval.
+**Phase:** 2 — Bronze streaming path hardening (Phase 1 exit gate green from empty state)
+**Status:** Phase 1 complete from a clean state. `make reset` + `make demo-skeleton` rebuilt
+the stack and produced 30 silver rows / 30 unique event_ids from 30 ingested feed entries.
+Phase 2 has not started.
 
 ## Current state
 
@@ -70,8 +68,9 @@ silver at 30 rows while bronze grows. The Grafana panel is deferred to Phase 4; 
 
 ## Open risks / blockers
 
-- Clean-state Phase 1 gate not re-run: `make reset` deletes volumes and AGENTS.md §16 requires
-  explicit approval. The running stack proves flow, replay and `make demo-skeleton`.
+- Clean-state Phase 1 gate passed: `make reset` + `make demo-skeleton` produced 30/30 silver
+  rows from an empty stack (server restart interrupted the first demo after the bronze
+  checkpoint; re-running `make silver` finished it).
 - Flink checkpoints live in JobManager memory; a restart loses them and the job replays from
   the last committed offset. Bronze tolerates duplicates, but T1-AC2 needs durable checkpoints.
 - `make seed` and `make test-integration` are still absent from the §13 command contract.
@@ -86,5 +85,4 @@ Phase 2 (bronze hardening): add `ingest/gdelt_doc.py` with quota-aware backoff a
 15-minute GKG file poller using `lastupdate.txt`, full-text fetch with a ToS/robots guard and
 metadata-only degradation, Avro schemas for the remaining events, a single `dlq` consumer,
 and durable Flink checkpoints in MinIO followed by the TaskManager kill/restore drill
-(T1-AC2). Before Phase 2, optionally approve `make reset && make demo-skeleton` for the
-clean-state Phase 1 gate.
+(T1-AC2). Phase 1's clean-state gate is closed.

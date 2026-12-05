@@ -138,10 +138,12 @@ Iceberg commit.
 depends on `up` (which includes `jars` and `init`). `make verify` still exposes lint, unit
 tests and compose validation.
 
-Proof: `make demo-skeleton` exited 0 on the running stack and printed the checkpoint and
-silver counts above. It was not re-run after `make reset` because AGENTS.md §16 forbids
-deleting volumes without explicit approval; the stack was instead exercised after `make up`
-and the replay drill.
+Proof: after approval, `make reset` (volumes deleted) followed by `make demo-skeleton`
+rebuilt the stack from empty state: ingest emitted 30 events (10 EC + 20 gov.uk), the Flink
+job `adb0814fda6d5d94e7203af761346576` completed its first checkpoint, and silver held
+**30 rows / 30 unique event_ids**. The mid-run server restart interrupted the demo after the
+bronze checkpoint; re-running `make silver` completed the merge, and a Spark query confirmed
+30/30. The clean-state gate therefore passed.
 
 ## 6. Grafana panel — deferred
 
@@ -170,8 +172,8 @@ folded into the Phase 4 observability work.
 
 ## Follow-ups
 
-- Clean-state demo (`make reset && make demo-skeleton`) needs approval because it deletes
-  volumes.
+- Clean-state demo completed (see §5); no further approval needed for future resets of this
+  development stack.
 - GDELT raw-stream source and DOC backoff remain Phase 2.
 - Checkpoints are in JobManager memory: restart loses them. Phase 2 moves them to MinIO and
   runs the TaskManager kill drill (T1-AC2).
