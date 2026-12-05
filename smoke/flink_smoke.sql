@@ -1,4 +1,7 @@
 SET 'execution.runtime-mode' = 'batch';
+SET 'execution.target' = 'local';
+SET 'sql-client.execution.result-mode' = 'TABLEAU';
+SET 'table.dml-sync' = 'true';
 
 CREATE CATALOG iceberg WITH (
   'type' = 'iceberg',
@@ -12,14 +15,14 @@ CREATE CATALOG iceberg WITH (
 
 CREATE DATABASE IF NOT EXISTS iceberg.bronze;
 
-CREATE TABLE IF NOT EXISTS iceberg.bronze.smoke_probe (
+DROP TABLE IF EXISTS iceberg.bronze.smoke_probe;
+
+CREATE TABLE iceberg.bronze.smoke_probe (
   event_id STRING,
   event_type STRING,
   ingested_at TIMESTAMP_LTZ(3),
   payload STRING
 ) WITH ('format-version' = '2');
-
-DELETE FROM iceberg.bronze.smoke_probe WHERE event_id = 'smoke-event-1';
 
 INSERT INTO iceberg.bronze.smoke_probe
 VALUES (
@@ -29,4 +32,6 @@ VALUES (
   '{"source":"flink-smoke"}'
 );
 
-SELECT event_id, event_type, ingested_at, payload FROM iceberg.bronze.smoke_probe;
+SELECT CONCAT('SMOKE_OK:', CAST(COUNT(*) AS STRING)) AS smoke_check
+FROM iceberg.bronze.smoke_probe
+WHERE event_id = 'smoke-event-1';

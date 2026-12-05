@@ -11,12 +11,15 @@ export MINIO_ROOT_USER MINIO_ROOT_PASSWORD POSTGRES_USER POSTGRES_PASSWORD POSTG
 
 JARS_DIR := deploy/jars
 ICEBERG_VERSION := 1.7.2
+HADOOP_VERSION := 3.3.6
 FLINK_IMAGE := flink:1.20.5-scala_2.12-java17
 SPARK_IMAGE := apache/spark:3.5.10-java17
 COMPOSE_NETWORK := team1-data_default
 FLINK_RUNTIME_JAR := $(JARS_DIR)/iceberg-flink-runtime-1.20-$(ICEBERG_VERSION).jar
 AWS_JAR := $(JARS_DIR)/iceberg-aws-bundle-$(ICEBERG_VERSION).jar
 SPARK_RUNTIME_JAR := $(JARS_DIR)/iceberg-spark-runtime-3.5_2.12-$(ICEBERG_VERSION).jar
+HADOOP_API_JAR := $(JARS_DIR)/hadoop-client-api-$(HADOOP_VERSION).jar
+HADOOP_RUNTIME_JAR := $(JARS_DIR)/hadoop-client-runtime-$(HADOOP_VERSION).jar
 
 .PHONY: up down logs ps init buckets catalog-db topics jars smoke smoke-flink smoke-spark reset hooks lint test verify
 
@@ -65,17 +68,26 @@ smoke: jars smoke-flink smoke-spark
 smoke-flink: jars
 	@sed 's|__S3_ENDPOINT__|http://minio:9000|g' smoke/flink_smoke.sql > $(JARS_DIR)/.smoke-flink.sql
 	@chmod 644 $(JARS_DIR)/.smoke-flink.sql
-	docker run --rm --network $(COMPOSE_NETWORK) \
+	@set -o pipefail; docker run --rm --network $(COMPOSE_NETWORK) \
 		-e AWS_REGION=us-east-1 \
 		-e AWS_ACCESS_KEY_ID="$(MINIO_ROOT_USER)" \
 		-e AWS_SECRET_ACCESS_KEY="$(MINIO_ROOT_PASSWORD)" \
 		-v "$(CURDIR)/$(FLINK_RUNTIME_JAR):/opt/flink/lib/iceberg-flink-runtime.jar:ro" \
 		-v "$(CURDIR)/$(AWS_JAR):/opt/flink/lib/iceberg-aws-bundle.jar:ro" \
+		-v "$(CURDIR)/$(HADOOP_API_JAR):/opt/flink/lib/hadoop-client-api.jar:ro" \
+		-v "$(CURDIR)/$(HADOOP_RUNTIME_JAR):/opt/flink/lib/hadoop-client-runtime.jar:ro" \
 		-v "$(CURDIR)/$(JARS_DIR)/.smoke-flink.sql:/smoke.sql:ro" \
-		$(FLINK_IMAGE) /opt/flink/bin/sql-client.sh -f /smoke.sql
+		$(FLINK_IMAGE) /opt/flink/bin/sql-client.sh -Dblob.server.port=0 -f /smoke.sql 2>&1 \
+		| tee $(JARS_DIR)/.smoke-flink.log
+	@if grep -q '\[ERROR\]' $(JARS_DIR)/.smoke-flink.log; then \
+		echo "smoke-flink: SQL statements failed, see $(JARS_DIR)/.smoke-flink.log" >&2; exit 1; \
+	fi
+	@grep -q 'SMOKE_OK:1' $(JARS_DIR)/.smoke-flink.log \
+		|| { echo "smoke-flink: written row not found in query result" >&2; exit 1; }
+	@echo "smoke-flink: ok"
 
 smoke-spark: jars
-	docker run --rm --network $(COMPOSE_NETWORK) \
+	@set -o pipefail; docker run --rm --network $(COMPOSE_NETWORK) \
 		-e AWS_REGION=us-east-1 \
 		-e AWS_ACCESS_KEY_ID="$(MINIO_ROOT_USER)" \
 		-e AWS_SECRET_ACCESS_KEY="$(MINIO_ROOT_PASSWORD)" \
@@ -92,7 +104,10 @@ smoke-spark: jars
 			--conf spark.sql.catalog.iceberg.io-impl=org.apache.iceberg.aws.s3.S3FileIO \
 			--conf spark.sql.catalog.iceberg.s3.endpoint=http://minio:9000 \
 			--conf spark.sql.catalog.iceberg.s3.path-style-access=true \
-			-f /smoke.sql
+			-f /smoke.sql 2>&1 | tee $(JARS_DIR)/.smoke-spark.log
+	@grep -qE '^1[[:space:]]+smoke-event-1' $(JARS_DIR)/.smoke-spark.log \
+		|| { echo "smoke-spark: silver row missing or wrong" >&2; exit 1; }
+	@echo "smoke-spark: ok"
 
 jars:
 	@mkdir -p $(JARS_DIR)
@@ -102,6 +117,14 @@ jars:
 			echo "downloading $$jar"; \
 			curl -fsSL --retry 3 -o "$(JARS_DIR)/$$jar" \
 				"https://repo1.maven.org/maven2/org/apache/iceberg/$$dir/$(ICEBERG_VERSION)/$$jar"; \
+		fi; \
+	done
+	@for jar in hadoop-client-api-$(HADOOP_VERSION).jar hadoop-client-runtime-$(HADOOP_VERSION).jar; do \
+		if [ ! -s "$(JARS_DIR)/$$jar" ]; then \
+			dir="$${jar%-$(HADOOP_VERSION).jar}"; \
+			echo "downloading $$jar"; \
+			curl -fsSL --retry 3 -o "$(JARS_DIR)/$$jar" \
+				"https://repo1.maven.org/maven2/org/apache/hadoop/$$dir/$(HADOOP_VERSION)/$$jar"; \
 		fi; \
 	done
 	@cd $(JARS_DIR) && sha256sum -c SHA256SUMS

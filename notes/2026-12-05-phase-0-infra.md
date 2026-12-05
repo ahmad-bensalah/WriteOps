@@ -9,8 +9,8 @@ Scope: stand up the catalog and the init data that Phase 0 smoke needs. No pipel
 - [x] Iceberg REST catalog service backed by Postgres metadata and the MinIO warehouse
 - [x] Redpanda topics with the planned partition counts
 - [x] Static config test for service, catalog wiring and init targets
-- [ ] Flink 1.20 → bronze smoke (next milestone)
-- [ ] Spark 3.5 bronze → silver smoke (next milestone)
+- [x] Flink 1.20 → bronze smoke (batch INSERT + read-back)
+- [x] Spark 3.5 bronze → silver smoke (overwrite + count/min read-back)
 
 ## make buckets loads .env
 
@@ -127,25 +127,97 @@ verified by the smoke, not assumed.
 the official images and pass credentials through the environment, never through committed
 SQL.
 
+The Flink image ships no Hadoop classes. `CREATE CATALOG` failed with
+`java.lang.ClassNotFoundException: org.apache.hadoop.conf.Configuration` because the Iceberg
+REST client pulls in `HadoopConfigurable`. Hadoop client 3.3.6 (`hadoop-client-api` and
+`hadoop-client-runtime`, 19 MB + 29 MB, shaded) is added to the same download/checksum list
+and mounted into `/opt/flink/lib`. Spark's image already bundles Hadoop, so only Flink needs
+it.
+
     $ make jars
     iceberg-aws-bundle-1.7.2.jar: OK
     iceberg-flink-runtime-1.20-1.7.2.jar: OK
     iceberg-spark-runtime-3.5_2.12-1.7.2.jar: OK
+    hadoop-client-api-3.3.6.jar: OK
+    hadoop-client-runtime-3.3.6.jar: OK
+
+## Flink → bronze smoke
+
+**What it is** — `smoke/flink_smoke.sql` runs in one throwaway Flink 1.20.5 container: create
+the REST catalog, create `bronze`, drop and recreate `bronze.smoke_probe`, insert one fixed
+row, then read it back with `SELECT CONCAT('SMOKE_OK:', COUNT(*))`.
+
+**Why we did it** — The plan's exit gate is a queryable bronze row produced by Flink, not a
+catalog that merely answers HTTP. The first version used `DELETE WHERE event_id=...` for
+replay safety; Iceberg's Flink sink implements no `SupportsRowLevelDelete`, so the smoke
+uses `DROP TABLE IF EXISTS` + `CREATE` instead. That is idempotent for a probe table and
+keeps the INSERT path (the part under test) unchanged.
+
+Two operational traps, both fixed:
+
+1. **The SQL client exits 0 on SQL errors.** A `CREATE CATALOG` failure printed `[ERROR]`
+   and still returned success, so `make smoke` could go green with no row. The recipe now
+   tees the transcript to `deploy/jars/.smoke-flink.log`, fails on `[ERROR]`, and requires
+   `SMOKE_OK:1` in the output. The assertion string is not present in the INSERT text, so it
+   cannot match accidentally.
+2. **The image pins `blob.server.port: 6124`.** In embedded mode the client's own gateway
+   binds it before the mini-cluster starts, producing `Unable to open BLOB Server in
+   specified port range: 6124`. `sql-client.sh -Dblob.server.port=0` lets the OS choose.
+
+Non-interactive mode also requires `sql-client.execution.result-mode=TABLEAU`, and
+`table.dml-sync=true` makes the INSERT finish before the read-back (otherwise the SELECT
+runs against the pre-commit snapshot and prints an empty set).
+
+**What we implemented** — `smoke/flink_smoke.sql`, `smoke-flink` target (Hadoop and Iceberg
+jars mounted, AWS credentials from the environment, log capture and assertions),
+`-Dblob.server.port=0`.
+
+## Spark → silver smoke
+
+**What it is** — `smoke/spark_smoke.sql` runs in one throwaway Spark 3.5.10 container
+against the same REST catalog: create `silver`, `INSERT OVERWRITE` the bronze probe row, then
+`SELECT COUNT(*), MIN(event_id)`.
+
+**Why we did it** — This is the second half of the Phase 0 gate: the same catalog and
+warehouse must be readable and writable by the batch engine. `INSERT OVERWRITE` rather than
+`INSERT INTO` keeps the step replay-safe without deletes. Spark exits non-zero on SQL
+failure, but the recipe still tees the transcript and asserts the result line
+`1<TAB>smoke-event-1` so a formatting or empty-result regression fails the target.
+
+**What we implemented** — `smoke/spark_smoke.sql`, `smoke-spark` target (Iceberg + AWS jars
+mounted, REST catalog and S3 endpoint via `--conf`, log capture and assertion).
 
 ## Verification
 
+Full gate from the running stack:
+
+    $ make smoke
+    ...
+    |  SMOKE_OK:1 |
+    1 row in set (1.54 seconds)
+    smoke-flink: ok
+    ...
+    1	smoke-event-1
+    Time taken: 0.629 seconds, Fetched 1 row(s)
+    smoke-spark: ok
+    smoke-exit=0
+
+`make verify`:
+
     $ make verify
     All checks passed!
-    11 files already formatted
-    5 passed in 0.02s
+    13 files already formatted
+    5 passed in 0.03s
     verify-exit=0
 
-`tests/unit/test_stack_config.py` asserts the four services exist, the catalog points at
-the Postgres metadata database and MinIO endpoint with path-style access, and the Makefile
-still creates both buckets and the 1-partition DLQ.
+The failure guard was proven, not assumed: a deliberately invalid column alias in the
+read-back produced a parse error, `[ERROR]` was found in the transcript, and the target
+returned exit 2 with `smoke-flink: SQL statements failed`. The same run would previously
+have exited 0.
 
 ## Follow-ups
 
-- Prove the 1.6.0 REST server accepts 1.7.2 Flink/Spark clients (smoke A/B).
+- The Flink smoke pins `execution.target=local` and a blob-port override; Phase 1 replaces
+  this with the long-running Flink service, so the smoke must be re-pointed at it.
 - `make seed`, `make run`, `make test-integration` are still absent from the §13 command
   contract; add them when the corresponding code exists rather than stubbing false success.

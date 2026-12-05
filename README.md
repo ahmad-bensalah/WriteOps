@@ -19,6 +19,19 @@ Ingestion -> Redpanda (Avro) -> Flink (one bronze writer) -> MinIO + Iceberg -> 
 - No k3d for Team 1 (deferred to Team 4).
 - Resident budget ~5 GB; peak with Spark ~7-8 GB.
 
+## Pinned versions
+
+| Component | Pin |
+|---|---|
+| Redpanda | v24.3.1 |
+| PostgreSQL | 16 |
+| MinIO | pgsty/minio:latest (ships mc 2026-08-04) |
+| Iceberg | 1.7.2 (REST catalog server 1.6.0) |
+| Flink | 1.20.5, Scala 2.12, Java 17 |
+| Hadoop client (Flink image) | 3.3.6 |
+| Spark | 3.5.10, Java 17 |
+| Python | 3.11 (uv-managed) |
+
 ## Environment gotcha
 
 - Official minio/minio Docker Hub repo is 404. Compose uses pgsty/minio:latest, which ships /usr/bin/mc. make buckets uses docker exec, not the minio/mc image.
