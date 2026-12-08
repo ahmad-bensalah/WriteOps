@@ -1,0 +1,84 @@
+{
+  "type": "record",
+  "name": "ArticleGenerated",
+  "namespace": "writeops.events",
+  "doc": "Agent produced a draft and paused for human review.",
+  "fields": [
+    {
+      "name": "event_id",
+      "type": "string"
+    },
+    {
+      "name": "event_type",
+      "type": "string"
+    },
+    {
+      "name": "event_time",
+      "type": "long"
+    },
+    {
+      "name": "ingested_at",
+      "type": "long"
+    },
+    {
+      "name": "source",
+      "type": "string"
+    },
+    {
+      "name": "schema_version",
+      "type": "int",
+      "default": 1
+    },
+    {
+      "name": "payload",
+      "type": {
+        "type": "record",
+        "name": "ArticleGeneratedPayload",
+        "fields": [
+          {
+            "name": "article_id",
+            "type": "string"
+          },
+          {
+            "name": "execution_id",
+            "type": "string"
+          },
+          {
+            "name": "version_id",
+            "type": "string"
+          },
+          {
+            "name": "word_count",
+            "type": "int"
+          },
+          {
+            "name": "prompt_versions",
+            "type": {
+              "type": "map",
+              "values": "string"
+            },
+            "default": {}
+          },
+          {
+            "name": "model_name",
+            "type": [
+              "null",
+              "string"
+            ],
+            "default": null,
+            "doc": "LLM used for writing"
+          },
+          {
+            "name": "fact_check_summary",
+            "type": {
+              "type": "map",
+              "values": "int"
+            },
+            "default": {},
+            "doc": "count per verdict"
+          }
+        ]
+      }
+    }
+  ]
+}

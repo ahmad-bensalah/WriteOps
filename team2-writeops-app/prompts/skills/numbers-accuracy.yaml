@@ -1,0 +1,4 @@
+name: numbers-accuracy
+content: |
+  Numbers rule: copy every number, amount, unit and date exactly as written in the FACTS.
+  Never round, convert or invent a number. If a number is not in the FACTS or CONTEXT, do not write it.

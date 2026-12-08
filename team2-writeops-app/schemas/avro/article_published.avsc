@@ -1,0 +1,94 @@
+{
+  "type": "record",
+  "name": "ArticlePublished",
+  "namespace": "writeops.events",
+  "doc": "Article published by an editor. event_id = sha256('article.published:' + article_id): exactly once per article.",
+  "fields": [
+    {
+      "name": "event_id",
+      "type": "string"
+    },
+    {
+      "name": "event_type",
+      "type": "string"
+    },
+    {
+      "name": "event_time",
+      "type": "long"
+    },
+    {
+      "name": "ingested_at",
+      "type": "long"
+    },
+    {
+      "name": "source",
+      "type": "string"
+    },
+    {
+      "name": "schema_version",
+      "type": "int",
+      "default": 1
+    },
+    {
+      "name": "payload",
+      "type": {
+        "type": "record",
+        "name": "ArticlePublishedPayload",
+        "fields": [
+          {
+            "name": "article_id",
+            "type": "string"
+          },
+          {
+            "name": "doc_id",
+            "type": [
+              "null",
+              "string"
+            ],
+            "default": null,
+            "doc": "same as article_id"
+          },
+          {
+            "name": "execution_id",
+            "type": [
+              "null",
+              "string"
+            ],
+            "default": null,
+            "doc": "Langfuse trace id"
+          },
+          {
+            "name": "version_id",
+            "type": "string"
+          },
+          {
+            "name": "title",
+            "type": "string"
+          },
+          {
+            "name": "published_by",
+            "type": "string"
+          },
+          {
+            "name": "published_at",
+            "type": "long",
+            "doc": "UTC epoch ms"
+          },
+          {
+            "name": "word_count",
+            "type": "int"
+          },
+          {
+            "name": "prompt_version",
+            "type": [
+              "null",
+              "string"
+            ],
+            "default": null,
+            "doc": "prompt that wrote the draft"
+          }
+        ]
+      }
+    }
+  ]
+}

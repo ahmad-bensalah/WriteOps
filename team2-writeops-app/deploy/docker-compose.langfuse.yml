@@ -1,0 +1,114 @@
+# LOCAL STAND-IN for Team 3's Langfuse server (Step 12). Dev only.
+#
+# The real Langfuse belongs to Team 3 (handbook §4). It is not running on this machine, so to check
+# our traces (T2-AC4) and the prompt registry we start the same server here, self-hosted (v3).
+# To use Team 3's server instead: change LANGFUSE_HOST and the 2 keys in .env, do not start this.
+#
+#   make langfuse-up     -> UI on http://localhost:3000  (login below)
+#   make langfuse-down   -> stop (traces are kept in the volumes)
+#
+# Langfuse v3 needs 6 containers: web (UI + API), worker (writes traces), postgres (users,
+# prompts), clickhouse (traces), redis (queue), minio (S3 storage for raw events).
+# All passwords and keys here are LOCAL DEV values, never used anywhere else.
+name: team2-langfuse
+
+x-langfuse-env: &langfuse-env
+  DATABASE_URL: postgresql://postgres:postgres@langfuse-postgres:5432/postgres
+  SALT: team2-dev-salt
+  ENCRYPTION_KEY: "0000000000000000000000000000000000000000000000000000000000000000"  # dev only
+  TELEMETRY_ENABLED: "false"
+  CLICKHOUSE_MIGRATION_URL: clickhouse://clickhouse:9000
+  CLICKHOUSE_URL: http://clickhouse:8123
+  CLICKHOUSE_USER: clickhouse
+  CLICKHOUSE_PASSWORD: clickhouse
+  CLICKHOUSE_CLUSTER_ENABLED: "false"
+  REDIS_HOST: langfuse-redis
+  REDIS_PORT: "6379"
+  REDIS_AUTH: langfuse-dev
+  LANGFUSE_S3_EVENT_UPLOAD_BUCKET: langfuse
+  LANGFUSE_S3_EVENT_UPLOAD_REGION: auto
+  LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: minio
+  LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: miniosecret
+  LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: http://minio:9000
+  LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: "true"
+  LANGFUSE_S3_EVENT_UPLOAD_PREFIX: events/
+  LANGFUSE_S3_MEDIA_UPLOAD_BUCKET: langfuse
+  LANGFUSE_S3_MEDIA_UPLOAD_REGION: auto
+  LANGFUSE_S3_MEDIA_UPLOAD_ACCESS_KEY_ID: minio
+  LANGFUSE_S3_MEDIA_UPLOAD_SECRET_ACCESS_KEY: miniosecret
+  LANGFUSE_S3_MEDIA_UPLOAD_ENDPOINT: http://localhost:9090
+  LANGFUSE_S3_MEDIA_UPLOAD_FORCE_PATH_STYLE: "true"
+  LANGFUSE_S3_MEDIA_UPLOAD_PREFIX: media/
+
+services:
+  langfuse-web:
+    image: langfuse/langfuse:3
+    depends_on: [langfuse-postgres, clickhouse, langfuse-redis, minio]
+    ports: ["3000:3000"]
+    environment:
+      <<: *langfuse-env
+      NEXTAUTH_URL: http://localhost:3000
+      NEXTAUTH_SECRET: team2-dev-nextauth
+      # created at first start: one organization, one project, its API keys, one login
+      LANGFUSE_INIT_ORG_ID: writeops
+      LANGFUSE_INIT_ORG_NAME: WriteOps
+      LANGFUSE_INIT_PROJECT_ID: writeops-team2
+      LANGFUSE_INIT_PROJECT_NAME: writeops-team2
+      LANGFUSE_INIT_PROJECT_PUBLIC_KEY: pk-lf-team2-dev
+      LANGFUSE_INIT_PROJECT_SECRET_KEY: sk-lf-team2-dev
+      LANGFUSE_INIT_USER_EMAIL: dev@writeops.dev
+      LANGFUSE_INIT_USER_NAME: Team 2 dev
+      LANGFUSE_INIT_USER_PASSWORD: langfuse-dev
+
+  langfuse-worker:
+    image: langfuse/langfuse-worker:3
+    depends_on: [langfuse-postgres, clickhouse, langfuse-redis, minio]
+    environment: *langfuse-env
+
+  langfuse-postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: postgres
+    volumes: [langfuse-postgres:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:25.8
+    user: "101:101"
+    environment:
+      CLICKHOUSE_DB: default
+      CLICKHOUSE_USER: clickhouse
+      CLICKHOUSE_PASSWORD: clickhouse
+    volumes:
+      - langfuse-clickhouse:/var/lib/clickhouse
+      - langfuse-clickhouse-logs:/var/log/clickhouse-server
+    healthcheck:
+      test: wget --no-verbose --tries=1 --spider http://localhost:8123/ping || exit 1
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  langfuse-redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--requirepass", "langfuse-dev", "--maxmemory-policy", "noeviction"]
+
+  minio:
+    image: bitnamilegacy/minio:2025.7.23-debian-12-r5
+    environment:
+      MINIO_ROOT_USER: minio
+      MINIO_ROOT_PASSWORD: miniosecret
+      MINIO_DEFAULT_BUCKETS: langfuse
+    ports: ["9090:9000"]
+    volumes: [langfuse-minio:/bitnami/minio/data]
+
+volumes:
+  langfuse-postgres:
+  langfuse-clickhouse:
+  langfuse-clickhouse-logs:
+  langfuse-minio:

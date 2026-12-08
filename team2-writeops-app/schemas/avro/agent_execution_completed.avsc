@@ -1,0 +1,101 @@
+{
+  "type": "record",
+  "name": "AgentExecutionCompleted",
+  "namespace": "writeops.events",
+  "doc": "One agent run ended (any status): cost, tokens, latency for Teams 3/4.",
+  "fields": [
+    {
+      "name": "event_id",
+      "type": "string"
+    },
+    {
+      "name": "event_type",
+      "type": "string"
+    },
+    {
+      "name": "event_time",
+      "type": "long"
+    },
+    {
+      "name": "ingested_at",
+      "type": "long"
+    },
+    {
+      "name": "source",
+      "type": "string"
+    },
+    {
+      "name": "schema_version",
+      "type": "int",
+      "default": 1
+    },
+    {
+      "name": "payload",
+      "type": {
+        "type": "record",
+        "name": "AgentExecutionPayload",
+        "fields": [
+          {
+            "name": "article_id",
+            "type": "string"
+          },
+          {
+            "name": "execution_id",
+            "type": "string"
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "doc": "awaiting_review|completed|failed|budget_exceeded"
+          },
+          {
+            "name": "nodes",
+            "type": {
+              "type": "array",
+              "items": "string"
+            },
+            "default": []
+          },
+          {
+            "name": "input_tokens",
+            "type": "int",
+            "default": 0
+          },
+          {
+            "name": "output_tokens",
+            "type": "int",
+            "default": 0
+          },
+          {
+            "name": "cost_usd",
+            "type": "double",
+            "default": 0.0
+          },
+          {
+            "name": "latency_ms",
+            "type": "long",
+            "default": 0
+          },
+          {
+            "name": "langfuse_trace_id",
+            "type": [
+              "null",
+              "string"
+            ],
+            "default": null,
+            "doc": "= execution_id"
+          },
+          {
+            "name": "error",
+            "type": [
+              "null",
+              "string"
+            ],
+            "default": null,
+            "doc": "error message when failed"
+          }
+        ]
+      }
+    }
+  ]
+}

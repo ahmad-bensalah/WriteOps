@@ -1,0 +1,8 @@
+# Which version of each prompt each label points to (stand-in for Team 3's registry).
+# The agent always asks by label ("production"), never by number.
+# Promote a new version = change the number here (later: moving the label in Langfuse).
+article-extract:  {production: 1, staging: 1}
+news-research:    {production: 1, staging: 1}
+article-writer:   {production: 1, staging: 1}
+fact-checker:     {production: 1, staging: 1}
+editorial-review: {production: 1, staging: 1}
