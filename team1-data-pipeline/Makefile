@@ -424,7 +424,7 @@ jars:
 	@cd $(JARS_DIR) && sha256sum -c SHA256SUMS
 
 hooks:
-	git config core.hooksPath .githooks
+	git config core.hooksPath team1-data-pipeline/.githooks
 	@echo "Git hooks enabled: .githooks/pre-commit"
 
 lint:

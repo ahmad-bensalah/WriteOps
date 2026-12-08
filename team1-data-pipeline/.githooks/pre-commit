@@ -3,14 +3,15 @@
 # Tracked in .githooks/; enable once per clone with: make hooks
 set -euo pipefail
 
-cd "$(git rev-parse --show-toplevel)"
+# Team 1 lives in team1-data-pipeline/ (Team 2 is next to it); only its files are checked.
+cd "$(git rev-parse --show-toplevel)/team1-data-pipeline"
 
 fail() {
   printf 'pre-commit: %s\n' "$*" >&2
   exit 1
 }
 
-mapfile -d '' staged < <(git diff --cached --name-only --diff-filter=ACMR -z)
+mapfile -d '' staged < <(git diff --cached --name-only --relative --diff-filter=ACMR -z)
 if [ "${#staged[@]}" -eq 0 ]; then
   exit 0
 fi

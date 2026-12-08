@@ -1,0 +1,40 @@
+{"query": "45,000 engineering and manufacturing apprenticeships for young people", "relevant_doc_id": "286418db5d25dc7c36b9a192611624d3c22394ea5b1a1a98caa48b064a4857b3", "type": "keywords"}
+{"query": "head of the British foreign intelligence service speaks at the Doha Forum", "relevant_doc_id": "f1e279e013aa8d308c5c4e307c0cc816a7d3bcfbd7604c1f223b0ed8404adb65", "type": "paraphrase"}
+{"query": "award for long-serving magistrates in England and Wales", "relevant_doc_id": "1f444ea8a3e11fed39cec3800645538a91de7bd1dca01b421fb4221314ad46f3", "type": "paraphrase"}
+{"query": "£140m for companies building quantum computers", "relevant_doc_id": "002143678524e847d7637e97f76ffcc8fd92574b1626bd1dae248f8024bb644c", "type": "keywords"}
+{"query": "talks with Steve Witkoff and Jared Kushner on peace in Ukraine", "relevant_doc_id": "7145c685eb003f6bcc95eab107f7d145fdacb5fe9fa517f6e8c3387840cf8a88", "type": "keywords"}
+{"query": "State Pension and Child Maintenance websites back online after a cyber attack", "relevant_doc_id": "937999c54b8c332e7f35d6b6c372d0674ad689cc6c2a37aacfd3dd27429672a1", "type": "paraphrase"}
+{"query": "retirement money for former coal workers", "relevant_doc_id": "f85540b05f107cc01a2a6fe6eb068f2524bf3eb3ea7f745200d63a68d3f3a019", "type": "paraphrase"}
+{"query": "money to help young people start their own company", "relevant_doc_id": "61abd91d2e0fd16fe7155063714315f9de211f543814c384946468bee9074b5e", "type": "paraphrase"}
+{"query": "Ed Miliband meets the chairperson of the African Union Commission in London", "relevant_doc_id": "572d0b5944b0734ffdbb1e56e86e19178262bca7b8bf7e879039fa8540d4fff2", "type": "keywords"}
+{"query": "London and Paris deny Russian claims about a phone call", "relevant_doc_id": "33ae6edef2e6a5d81e81bbc494ae1bef893e4676f6de7951248eb92a9e8d79ed", "type": "paraphrase"}
+{"query": "ministers meet in Paris about old tankers used to avoid sanctions", "relevant_doc_id": "7c0b723268d0f9c3bfb052d1e9fde4a5cb8dcdeb43cce676ae9fb59081a06da7", "type": "paraphrase"}
+{"query": "who was named interim permanent secretary at the Prime Minister's office", "relevant_doc_id": "889146cec3b3d89230d26c8fee59425dd752cf59244e714c9816109a461e6953", "type": "paraphrase"}
+{"query": "safety of journalists and media freedom statement at the OSCE", "relevant_doc_id": "742d3104a2d86fc75df711d0617b448126d338b281072a338c1bc10e672e824b", "type": "trap: 2 OSCE statements"}
+{"query": "letter on moving liability orders to the Common Platform case system", "relevant_doc_id": "4fb31f32436d17fb53749d38f9261a7244e2827aafd9ed8ea13df7e063424be3", "type": "trap: 2 Common Platform letters"}
+{"query": "council tax letter about the Lifelong Learning Entitlement", "relevant_doc_id": "3c7ab2c331cc23f6f139b245a21226fdf838754f1a0c99a9f8056793bb64da1f", "type": "trap: 2 Common Platform letters"}
+{"query": "human rights situation in the Russian Federation, OSCE statement", "relevant_doc_id": "0140f897a5a3d8ddcc816356555167076f8761b05e74a91a7080f904cac66d47", "type": "trap: 2 OSCE statements"}
+{"query": "former Calderdale councillor jailed over a fake Covid testing lab", "relevant_doc_id": "1b9e96ffa01c9597313ce6601d737510446f19f7dc5a44d5d289070b69337b6f", "type": "keywords"}
+{"query": "British Embassy in San José looks for consultants on public tenders", "relevant_doc_id": "32fb5ca364562421c13facbb59027960f1bac26f71376b11635f9c976e03cfed", "type": "paraphrase"}
+{"query": "14th UK-South Africa Bilateral Forum cooperation programme", "relevant_doc_id": "cb1e7a22d429da2ad04f6cfce67c6fb6d2cf5be3ce60b520ad6051978f97ba22", "type": "keywords"}
+{"query": "competition authority view on the regulation of Scottish legal services", "relevant_doc_id": "211bac13bc3ffe3d129400cf87f04040f160939c447b10fb2915f9a950d7b582", "type": "paraphrase"}
+{"query": "pension des anciens mineurs de charbon", "relevant_doc_id": "f85540b05f107cc01a2a6fe6eb068f2524bf3eb3ea7f745200d63a68d3f3a019", "type": "french query, english news"}
+{"query": "financement des ordinateurs quantiques au Royaume-Uni", "relevant_doc_id": "002143678524e847d7637e97f76ffcc8fd92574b1626bd1dae248f8024bb644c", "type": "french query, english news"}
+{"query": "How many jobs could quantum computing create in the UK over the next twenty years?", "answers": ["100,000 new jobs"], "type": "fact"}
+{"query": "What budget is planned to buy large quantum computers after 2030?", "answers": ["up to £1 billion"], "type": "fact"}
+{"query": "How many political prisoners are there in Russia according to Memorial?", "answers": ["1,886 political prisoners"], "type": "fact"}
+{"query": "Which well-known companies signed the Creative Places Skills Charter?", "answers": ["Rockstar Games"], "type": "fact"}
+{"query": "How much money will cover living costs of young people starting a business?", "answers": ["£30 million", "£30m"], "type": "fact"}
+{"query": "What share of young people in England say school taught them business skills?", "answers": ["35%"], "type": "fact"}
+{"query": "How much did the Autumn Budget give to security and AI safety measures?", "answers": ["£600 million"], "type": "fact"}
+{"query": "How much new UK money goes to joint research with South Africa?", "answers": ["£27 million"], "type": "fact"}
+{"query": "How much will the Climate Investment Fund add?", "answers": ["£11.3 million"], "type": "fact"}
+{"query": "How many Russian casualties in the war according to the head of MI6?", "answers": ["1.6 million casualties"], "type": "fact"}
+{"query": "How many wars involving states were there last year?", "answers": ["65 conflicts"], "type": "fact"}
+{"query": "What is the yearly budget of the AI Security Institute?", "answers": ["£80 million a year"], "type": "fact"}
+{"query": "How many new magistrates have been recruited?", "answers": ["3,800"], "type": "fact"}
+{"query": "How long is the prison sentence of the former councillor?", "answers": ["three years and 10 months"], "type": "fact"}
+{"query": "How much is being transferred to the Mineworkers' Pension Scheme?", "answers": ["£1.2 billion", "£1.2bn"], "type": "fact"}
+{"query": "What is the name of Goldman Sachs' programme for small firms?", "answers": ["10,000 Small Businesses"], "type": "fact"}
+{"query": "In which year will the UK hold the G20 presidency, according to the UK-South Africa statement?", "answers": ["UK G20 Presidency in 2027"], "type": "fact"}
+{"query": "How much blended finance for small businesses did the UK announce with South Africa?", "answers": ["£1.18 million"], "type": "fact"}
