@@ -4,7 +4,7 @@ LLM: **LiteLLM** in front of **Groq, OpenRouter and NVIDIA NIM** (behind one `LL
 Each role (writer / fast) has a fallback chain: Groq → OpenRouter → NVIDIA NIM.
 **Free models only** (no paid usage): OpenRouter models must end in `:free`; every model priced $0;
 free tiers have rate limits, so the fallback chain + retries matter, and automated tests use the fake LLM.
-Reference: `../handbooks/TEAM_2_AI_APPLICATION_README.md`
+Reference: [Team 2 handbook](../docs/TEAM_2_AI_APPLICATION_README.md)
 
 ## Progress
 
