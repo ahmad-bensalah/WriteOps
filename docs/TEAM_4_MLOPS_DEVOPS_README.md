@@ -1,6 +1,6 @@
 # Team 4 — MLOps, DevOps & Platform Engineering Handbook
 
-> Part of the [WriteOps Engineering Handbook](README.md). Other teams: [Team 1 — Data](TEAM_1_DATA_ENGINEERING_README.md) · [Team 2 — AI Application](TEAM_2_AI_APPLICATION_README.md) · [Team 3 — LLMOps](TEAM_3_LLMOPS_README.md)
+> Part of the [WriteOps Engineering Handbook](README_writeops.md). Other teams: [Team 1 — Data](TEAM_1_DATA_ENGINEERING_README.md) · [Team 2 — AI Application](TEAM_2_AI_APPLICATION_README.md) · [Team 3 — LLMOps](TEAM_3_LLMOPS_README.md)
 
 **Status:** no Dockerfile, manifest, Helm chart, Jenkinsfile or model exists yet. Everything is `[PLANNED]`. No model metrics are reported because no model has been trained.
 

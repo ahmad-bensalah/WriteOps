@@ -1,6 +1,6 @@
 # Team 3 — LLMOps & Self-Improvement Engineering Handbook
 
-> Part of the [WriteOps Engineering Handbook](README.md). Other teams: [Team 1 — Data](TEAM_1_DATA_ENGINEERING_README.md) · [Team 2 — AI Application](TEAM_2_AI_APPLICATION_README.md) · [Team 4 — MLOps & Platform](TEAM_4_MLOPS_DEVOPS_README.md)
+> Part of the [WriteOps Engineering Handbook](README_writeops.md). Other teams: [Team 1 — Data](TEAM_1_DATA_ENGINEERING_README.md) · [Team 2 — AI Application](TEAM_2_AI_APPLICATION_README.md) · [Team 4 — MLOps & Platform](TEAM_4_MLOPS_DEVOPS_README.md)
 
 **Status:** nothing is implemented yet. Every component is `[PLANNED]`. No evaluation results are reported because none exist. Code blocks are reference implementations.
 

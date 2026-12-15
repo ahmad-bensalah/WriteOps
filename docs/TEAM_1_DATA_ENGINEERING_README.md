@@ -1,6 +1,6 @@
 # Team 1 — Data Engineering & Streaming Handbook
 
-> Part of the [WriteOps Engineering Handbook](README.md). Other teams: [Team 2 — AI Application](TEAM_2_AI_APPLICATION_README.md) · [Team 3 — LLMOps](TEAM_3_LLMOPS_README.md) · [Team 4 — MLOps & Platform](TEAM_4_MLOPS_DEVOPS_README.md)
+> Part of the [WriteOps Engineering Handbook](README_writeops.md). Other teams: [Team 2 — AI Application](TEAM_2_AI_APPLICATION_README.md) · [Team 3 — LLMOps](TEAM_3_LLMOPS_README.md) · [Team 4 — MLOps & Platform](TEAM_4_MLOPS_DEVOPS_README.md)
 
 **Status:** the repository contains no code yet. Everything in this handbook is `[PLANNED]` unless marked otherwise. Code blocks are reference implementations, not existing files.
 

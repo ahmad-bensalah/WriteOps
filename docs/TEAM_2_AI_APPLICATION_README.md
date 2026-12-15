@@ -1,6 +1,6 @@
 # Team 2 — AI Application & Agent Engineering Handbook
 
-> Part of the [WriteOps Engineering Handbook](README.md). Other teams: [Team 1 — Data](TEAM_1_DATA_ENGINEERING_README.md) · [Team 3 — LLMOps](TEAM_3_LLMOPS_README.md) · [Team 4 — MLOps & Platform](TEAM_4_MLOPS_DEVOPS_README.md)
+> Part of the [WriteOps Engineering Handbook](README_writeops.md). Other teams: [Team 1 — Data](TEAM_1_DATA_ENGINEERING_README.md) · [Team 3 — LLMOps](TEAM_3_LLMOPS_README.md) · [Team 4 — MLOps & Platform](TEAM_4_MLOPS_DEVOPS_README.md)
 
 **Status:** the repository contains no application code yet. Every endpoint, table and service below is `[PLANNED]`. Code blocks are reference implementations.
 

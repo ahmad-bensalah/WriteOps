@@ -82,17 +82,17 @@ envelope, and each event type is also its Kafka topic name.
 
 | Team | Owns | Handbook |
 |---|---|---|
-| 1 · Data Engineering & Streaming | Ingestion, Kafka, Flink, Spark, Iceberg, Airflow | [TEAM_1](TEAM_1_DATA_ENGINEERING_README.md) |
-| 2 · AI Application & Agents | FastAPI, Next.js, LangGraph agent, Qdrant RAG | [TEAM_2](TEAM_2_AI_APPLICATION_README.md) |
-| 3 · LLMOps & Self-Improvement | Langfuse, prompt registry, evaluation, improvement loop | [TEAM_3](TEAM_3_LLMOPS_README.md) |
-| 4 · MLOps, DevOps & Platform | Classifier + MLflow, Docker, Kubernetes, Helm, Jenkins, monitoring | [TEAM_4](TEAM_4_MLOPS_DEVOPS_README.md) |
+| 1 · Data Engineering & Streaming | Ingestion, Kafka, Flink, Spark, Iceberg, Airflow | [TEAM_1](docs/TEAM_1_DATA_ENGINEERING_README.md) |
+| 2 · AI Application & Agents | FastAPI, Next.js, LangGraph agent, Qdrant RAG | [TEAM_2](docs/TEAM_2_AI_APPLICATION_README.md) |
+| 3 · LLMOps & Self-Improvement | Langfuse, prompt registry, evaluation, improvement loop | [TEAM_3](docs/TEAM_3_LLMOPS_README.md) |
+| 4 · MLOps, DevOps & Platform | Classifier + MLflow, Docker, Kubernetes, Helm, Jenkins, monitoring | [TEAM_4](docs/TEAM_4_MLOPS_DEVOPS_README.md) |
 
 Teams talk through contracts: Kafka event schemas, REST APIs, Iceberg tables
 and Helm charts.
 
 ## Documentation
 
-- [Engineering handbook](README_writeops.md): global architecture, event
+- [Engineering handbook](docs/README_writeops.md): global architecture, event
   catalogue, naming conventions, ownership, stack, resource budget and roadmap.
 - The four team handbooks linked above, one per team.
 
