@@ -1,0 +1,13 @@
+{
+  "Servers": {
+    "1": {
+      "Name": "WriteOps (dev)",
+      "Group": "Servers",
+      "Host": "postgres",
+      "Port": 5432,
+      "MaintenanceDB": "writeops_app",
+      "Username": "writeops",
+      "SSLMode": "prefer"
+    }
+  }
+}

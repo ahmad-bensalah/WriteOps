@@ -1,0 +1,7 @@
+# Each team folder has its own .gitignore. These rules apply everywhere.
+.env
+.env.*
+!.env.example
+.venv/
+__pycache__/
+.DS_Store

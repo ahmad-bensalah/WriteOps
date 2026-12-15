@@ -1,0 +1,14 @@
+{
+  "type": "record",
+  "name": "Envelope",
+  "namespace": "writeops.events",
+  "doc": "Canonical envelope shared by every WriteOps event. Event schemas repeat these six fields verbatim at the top level so each subject can be registered without Avro schema references. The compatibility check enforces that repetition.",
+  "fields": [
+    {"name": "event_id", "type": "string", "doc": "Deterministic dedup key, e.g. sha256('<event_type>:' + entity_id)"},
+    {"name": "event_type", "type": "string", "doc": "Topic/event name, e.g. press-release.received"},
+    {"name": "event_time", "type": "long", "doc": "Business time in UTC epoch milliseconds; plain long because Flink 1.20 avro-confluent cannot derive TIMESTAMP_LTZ"},
+    {"name": "ingested_at", "type": "long", "doc": "Producer time in UTC epoch milliseconds; plain long"},
+    {"name": "source", "type": "string", "doc": "Producer or system that emitted the event"},
+    {"name": "schema_version", "type": "int", "default": 1}
+  ]
+}

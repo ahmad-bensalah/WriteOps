@@ -1,0 +1,32 @@
+{
+  "type": "record",
+  "name": "FeedbackReceived",
+  "namespace": "writeops.events",
+  "doc": "A human correction or rating for a generated article. Emitted by Team 2's review surface. The correction taxonomy is a string so an unknown label can be mapped to other in silver instead of failing serialization.",
+  "fields": [
+    {"name": "event_id", "type": "string"},
+    {"name": "event_type", "type": "string"},
+    {"name": "event_time", "type": "long"},
+    {"name": "ingested_at", "type": "long"},
+    {"name": "source", "type": "string"},
+    {"name": "schema_version", "type": "int", "default": 1},
+    {
+      "name": "payload",
+      "type": {
+        "type": "record",
+        "name": "FeedbackPayload",
+        "fields": [
+          {"name": "feedback_id", "type": "string"},
+          {"name": "article_id", "type": ["null", "string"], "default": null, "doc": "Team 2 article identifier when known"},
+          {"name": "doc_id", "type": "string"},
+          {"name": "created_at", "type": "long", "doc": "UTC epoch milliseconds"},
+          {"name": "correction_type", "type": "string", "doc": "factual_error|missing_info|style|grammar|structure|tone|other"},
+          {"name": "original_text", "type": ["null", "string"], "default": null},
+          {"name": "corrected_text", "type": "string"},
+          {"name": "comment", "type": ["null", "string"], "default": null},
+          {"name": "reviewer_id", "type": ["null", "string"], "default": null}
+        ]
+      }
+    }
+  ]
+}

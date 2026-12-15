@@ -1,0 +1,88 @@
+# Team 2 - the APP in containers (Step 15). Same images as Kubernetes will run.
+#
+#   make up      = dev services (postgres, redpanda, qdrant, redis) + this file
+#   make down    = stop the app containers (dev services and data stay)
+#
+# Web app: http://localhost:3100    API + Swagger: http://localhost:8100/docs
+# (3100 / 8100, not 3001 / 8000: so `make web` / `make api` can still run next to it)
+#
+# The containers join the network of deploy/docker-compose.dev.yml and reach its services by
+# name (postgres, redpanda, qdrant, redis), exactly like Kubernetes service names.
+# Secrets (LLM keys, JWT secret...) come from ../.env; the addresses are overridden below.
+#
+# RAM: worker ~2.7 GB (peak ~4.1 GB), indexer ~2.2 GB, api +2.7 GB once "Related news" is used.
+name: team2-app
+
+x-app: &app
+  image: writeops/team2-app:dev
+  build: {context: .., dockerfile: deploy/Dockerfile}
+  env_file: ../.env
+  environment: &app-env
+    # dev = cookies without the "Secure" flag, because this runs on plain http://localhost.
+    # In Kubernetes behind HTTPS: ENV=staging or prod -> Secure cookies (api/app/routers/auth.py)
+    ENV: dev
+    DATABASE_URL: postgresql+asyncpg://writeops:writeops@postgres:5432/writeops_app
+    KAFKA_BOOTSTRAP: redpanda:9092
+    SCHEMA_REGISTRY_URL: http://redpanda:8081
+    QDRANT_URL: http://qdrant:6333
+    REDIS_URL: redis://redis:6379/0
+    OUTBOX_RELAY_IN_API: "false"          # the relay runs as its own container
+    # Team 3 / Team 4 services on this machine (local Langfuse = make langfuse-up)
+    LANGFUSE_HOST: http://host.docker.internal:3000
+    CLASSIFIER_URL: http://host.docker.internal:8080
+    CORS_ORIGINS: http://localhost:3100
+  extra_hosts: ["host.docker.internal:host-gateway"]
+  restart: unless-stopped
+  networks: [dev]
+
+services:
+  # one-shot: create / update the tables, then exit (Kubernetes: a Job or an init container)
+  migrate:
+    <<: *app
+    working_dir: /app/api
+    command: ["alembic", "upgrade", "head"]
+    restart: "no"
+    healthcheck: {disable: true}
+
+  writeops-api:
+    <<: *app
+    ports: ["8100:8000"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+
+  relay:
+    <<: *app
+    command: ["python", "-m", "app.services.outbox_relay"]
+    healthcheck: {disable: true}          # no HTTP port: Docker / Kubernetes restart it if it dies
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+
+  worker:
+    <<: *app
+    command: ["python", "-m", "agent.worker"]
+    healthcheck: {disable: true}
+    stop_grace_period: 60s                # SIGTERM: finish the current node, commit, then exit
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+
+  indexer:
+    <<: *app
+    command: ["python", "-m", "rag.indexer"]
+    healthcheck: {disable: true}
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+
+  web:
+    image: writeops/team2-web:dev
+    build:
+      context: ../web
+      args: {WRITEOPS_API_URL: "http://writeops-api:8000"}
+    ports: ["3100:3000"]
+    restart: unless-stopped
+    networks: [dev]
+    depends_on: [writeops-api]
+
+networks:
+  dev:
+    external: true
+    name: team2-dev_default   # created by deploy/docker-compose.dev.yml (make dev-up)

@@ -1,0 +1,72 @@
+@import "tailwindcss";
+
+/*
+ * WriteOps design system - the ONLY place where colors and fonts are chosen.
+ * Change a value here and the whole app follows.
+ *
+ * Idea: a calm newsroom tool. Warm grays (paper), one ink-blue for actions,
+ * a red only for danger, status colors only for article statuses.
+ * No gradients, no glow, light borders instead of heavy shadows.
+ */
+@theme {
+  /* fonts (loaded in app/layout.tsx with next/font) */
+  --font-sans: var(--font-plex-sans), ui-sans-serif, system-ui, sans-serif;   /* the interface */
+  --font-serif: var(--font-source-serif), ui-serif, Georgia, serif;          /* article text */
+  --font-mono: var(--font-plex-mono), ui-monospace, monospace;               /* ids, numbers */
+
+  /* neutrals: warm gray "paper" */
+  --color-page: #f7f6f3;        /* app background */
+  --color-surface: #ffffff;     /* cards, panels */
+  --color-subtle: #f1efeb;      /* hover, table header */
+  --color-line: #e4e1da;        /* borders */
+  --color-line-strong: #cfcac0;
+  --color-ink: #1c1b19;         /* main text */
+  --color-ink-2: #4a4740;       /* secondary text */
+  --color-ink-3: #7a766c;       /* hints, labels */
+
+  /* brand: ink blue (buttons, links, focus) */
+  --color-brand: #1f4e79;
+  --color-brand-hover: #183e61;
+  --color-brand-soft: #e8eef5;
+
+  /* meaning */
+  --color-danger: #b42318;
+  --color-danger-soft: #fdecea;
+  --color-success: #1e6b45;
+  --color-success-soft: #e6f2ec;
+  --color-warning: #9a5b0b;
+  --color-warning-soft: #fbf1e1;
+
+  --radius-ui: 6px;
+}
+
+html,
+body {
+  background: var(--color-page);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* one visible focus style everywhere (keyboard users) */
+:focus-visible {
+  outline: 2px solid var(--color-brand);
+  outline-offset: 2px;
+}
+
+/* Home page: blocks rise softly into view while scrolling.
+   Pure CSS (scroll-driven animation): nothing hidden if the browser does not support it,
+   and nothing moves for people who ask for reduced motion. */
+@keyframes reveal {
+  from { opacity: 0; transform: translateY(28px); }
+  to   { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  @supports (animation-timeline: view()) {
+    .reveal {
+      animation: reveal linear both;
+      animation-timeline: view();
+      animation-range: entry 0% entry 40%;
+    }
+  }
+}

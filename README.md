@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/status-design%20phase-F59E0B" alt="Status: design phase">
+  <img src="https://img.shields.io/badge/status-in%20development-F59E0B" alt="Status: in development">
   <img src="https://img.shields.io/badge/Kafka-+%20Flink-231F20?logo=apachekafka&logoColor=white" alt="Kafka and Flink">
   <img src="https://img.shields.io/badge/Iceberg-lakehouse-4338CA" alt="Apache Iceberg">
   <img src="https://img.shields.io/badge/LangGraph-agent-0D9488" alt="LangGraph agent">
@@ -23,6 +23,8 @@
   <a href="#architecture">Architecture</a>
   ·
   <a href="#the-four-teams">Teams</a>
+  ·
+  <a href="#repository-layout">Layout</a>
   ·
   <a href="#documentation">Documentation</a>
   ·
@@ -90,6 +92,41 @@ envelope, and each event type is also its Kafka topic name.
 Teams talk through contracts: Kafka event schemas, REST APIs, Iceberg tables
 and Helm charts.
 
+## Repository layout
+
+```text
+WriteOps/
+├── README.md                 this file
+├── assets/                   logo and images
+├── docs/                     engineering handbook + one handbook per team
+├── team1-data-pipeline/      Team 1: ingestion, Redpanda/Kafka, Flink, Spark, Iceberg, quality gates
+└── team2-writeops-app/       Team 2: FastAPI API, LangGraph agent, RAG, Next.js web app, Docker
+```
+
+Each team folder is self-contained, with its own README, Makefile,
+`pyproject.toml`, tests and `.env.example`. Go into one folder and follow its
+README:
+
+```bash
+cd team1-data-pipeline    # or: cd team2-writeops-app
+```
+
+| Folder | Start here |
+|---|---|
+| `team1-data-pipeline/` | [README](team1-data-pipeline/README.md) · [architecture](team1-data-pipeline/docs/architecture.md) · [event contracts](team1-data-pipeline/docs/event-contracts.md) |
+| `team2-writeops-app/` | [README](team2-writeops-app/README.md) · [steps](team2-writeops-app/STEPS.md) |
+
+The two built parts talk through Kafka events that share one Avro envelope
+(schemas in `team1-data-pipeline/schemas/avro/`):
+
+```mermaid
+flowchart LR
+    T1["Team 1<br/>data pipeline"] -->|"news.article.ingested<br/>Kafka, Avro"| T2["Team 2<br/>WriteOps app"]
+    T2 -->|"article events:<br/>created, published, feedback"| T1
+```
+
+Never commit a `.env` file: each folder has a `.env.example` template.
+
 ## Documentation
 
 - [Engineering handbook](docs/README_writeops.md): global architecture, event
@@ -98,9 +135,9 @@ and Helm charts.
 
 ## Status
 
-WriteOps is an academic project in its design phase. The repository holds the
-documentation only: no code, configuration or deployment exists yet. Every
-component in the handbooks is `[PLANNED]`, and code blocks there are
-reference implementations.
+WriteOps is an academic project. Teams 1 and 2 have working code in this
+repository (`team1-data-pipeline/` and `team2-writeops-app/`). Teams 3 and 4
+are still in design: their handbooks describe `[PLANNED]` components, and code
+blocks there are reference implementations.
 
 The first end-to-end demo is planned for late January 2027.

@@ -1,0 +1,77 @@
+{
+  "type": "record",
+  "name": "ArticleRegenerationRequested",
+  "namespace": "writeops.events",
+  "doc": "Team 2 internal command: the journalist asked the agent to rewrite the draft (Step 8). Consumed only by Team 2's agent worker.",
+  "fields": [
+    {
+      "name": "event_id",
+      "type": "string"
+    },
+    {
+      "name": "event_type",
+      "type": "string"
+    },
+    {
+      "name": "event_time",
+      "type": "long"
+    },
+    {
+      "name": "ingested_at",
+      "type": "long"
+    },
+    {
+      "name": "source",
+      "type": "string"
+    },
+    {
+      "name": "schema_version",
+      "type": "int",
+      "default": 1
+    },
+    {
+      "name": "payload",
+      "type": {
+        "type": "record",
+        "name": "ArticleRegenerationRequestedPayload",
+        "fields": [
+          {
+            "name": "article_id",
+            "type": "string"
+          },
+          {
+            "name": "execution_id",
+            "type": "string",
+            "doc": "the NEW execution (= Langfuse trace id)"
+          },
+          {
+            "name": "previous_execution_id",
+            "type": [
+              "null",
+              "string"
+            ],
+            "default": null
+          },
+          {
+            "name": "instructions",
+            "type": [
+              "null",
+              "string"
+            ],
+            "default": null,
+            "doc": "what the journalist wants changed"
+          },
+          {
+            "name": "requested_by",
+            "type": "string"
+          },
+          {
+            "name": "requested_at",
+            "type": "long",
+            "doc": "epoch ms"
+          }
+        ]
+      }
+    }
+  ]
+}

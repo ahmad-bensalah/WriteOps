@@ -1,0 +1,30 @@
+{
+  "type": "record",
+  "name": "ArticleReviewed",
+  "namespace": "writeops.events",
+  "doc": "Human review decision for a generated article, emitted by Team 2.",
+  "fields": [
+    {"name": "event_id", "type": "string"},
+    {"name": "event_type", "type": "string"},
+    {"name": "event_time", "type": "long"},
+    {"name": "ingested_at", "type": "long"},
+    {"name": "source", "type": "string"},
+    {"name": "schema_version", "type": "int", "default": 1},
+    {
+      "name": "payload",
+      "type": {
+        "type": "record",
+        "name": "ArticleReviewedPayload",
+        "fields": [
+          {"name": "review_id", "type": "string"},
+          {"name": "article_id", "type": "string"},
+          {"name": "doc_id", "type": ["null", "string"], "default": null},
+          {"name": "reviewed_at", "type": "long", "doc": "UTC epoch milliseconds"},
+          {"name": "reviewer_id", "type": ["null", "string"], "default": null},
+          {"name": "decision", "type": "string", "doc": "approved|rejected"},
+          {"name": "notes", "type": ["null", "string"], "default": null}
+        ]
+      }
+    }
+  ]
+}

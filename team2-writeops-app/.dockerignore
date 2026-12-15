@@ -1,0 +1,15 @@
+# What `docker build` must NOT send / copy (Step 15)
+.env
+.env.*
+!.env.example
+.venv
+**/__pycache__
+**/.pytest_cache
+.ruff_cache
+.git
+tests
+docs
+web
+deploy/pgadmin
+models/**/.locks
+*.log

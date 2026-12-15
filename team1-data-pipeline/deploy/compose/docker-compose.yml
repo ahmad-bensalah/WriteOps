@@ -1,0 +1,187 @@
+name: team1-data
+
+x-flink-libs: &flink-libs
+  - "../jars/iceberg-flink-runtime-1.20-1.7.2.jar:/opt/flink/lib/iceberg-flink-runtime.jar:ro"
+  - "../jars/iceberg-aws-bundle-1.7.2.jar:/opt/flink/lib/iceberg-aws-bundle.jar:ro"
+  - "../jars/hadoop-client-api-3.3.6.jar:/opt/flink/lib/hadoop-client-api.jar:ro"
+  - "../jars/hadoop-client-runtime-3.3.6.jar:/opt/flink/lib/hadoop-client-runtime.jar:ro"
+  - "../jars/flink-sql-connector-kafka-3.3.0-1.20.jar:/opt/flink/lib/flink-sql-connector-kafka.jar:ro"
+  - "../jars/flink-sql-avro-confluent-registry-1.20.5.jar:/opt/flink/lib/flink-sql-avro-confluent-registry.jar:ro"
+  - "../jars/flink-statebackend-rocksdb-1.20.5.jar:/opt/flink/lib/flink-statebackend-rocksdb.jar:ro"
+  - "../jars/frocksdbjni-6.20.3-ververica-2.0.jar:/opt/flink/lib/frocksdbjni.jar:ro"
+  - "../../flink/jobs:/job:ro"
+
+services:
+  redpanda:
+    image: redpandadata/redpanda:v24.3.1
+    command:
+      - redpanda
+      - start
+      - --overprovisioned
+      - --smp
+      - "1"
+      - --memory
+      - 1G
+      - --reserve-memory
+      - 0M
+      - --node-id
+      - "0"
+      - --check=false
+      - --kafka-addr
+      - PLAINTEXT://0.0.0.0:9092,EXTERNAL://0.0.0.0:19092
+      - --advertise-kafka-addr
+      - PLAINTEXT://redpanda:9092,EXTERNAL://localhost:19092
+      - --schema-registry-addr
+      - 0.0.0.0:8081
+    ports:
+      - "9092:9092"
+      - "19092:19092"
+      - "8081:8081"
+      - "9644:9644"
+    volumes:
+      - redpanda-data:/var/lib/redpanda/data
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster health | grep -q 'Healthy:.*true'"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  minio:
+    image: pgsty/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-admin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-password123}
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "mc ready local"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-writeops}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-writeops}
+      POSTGRES_DB: ${POSTGRES_DB:-writeops_app}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER}"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  iceberg-rest:
+    image: tabulario/iceberg-rest:1.6.0
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    environment:
+      AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-admin}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-password123}
+      AWS_REGION: us-east-1
+      CATALOG_WAREHOUSE: s3://warehouse/
+      CATALOG_IO__IMPL: org.apache.iceberg.aws.s3.S3FileIO
+      CATALOG_S3_ENDPOINT: http://minio:9000
+      CATALOG_S3_PATH__STYLE__ACCESS: "true"
+      CATALOG_URI: jdbc:postgresql://postgres:5432/iceberg_catalog
+      CATALOG_JDBC_USER: ${POSTGRES_USER:-writeops}
+      CATALOG_JDBC_PASSWORD: ${POSTGRES_PASSWORD:-writeops}
+      JAVA_TOOL_OPTIONS: -Xmx768m
+    ports:
+      - "8181:8181"
+
+  flink-jobmanager:
+    image: team1-data/flink:1.20.5
+    build:
+      context: ../..
+      dockerfile: deploy/flink/Dockerfile
+    command: jobmanager
+    depends_on:
+      redpanda:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      iceberg-rest:
+        condition: service_started
+    environment:
+      FLINK_PROPERTIES: |
+        jobmanager.rpc.address: flink-jobmanager
+        jobmanager.memory.process.size: 1024m
+        rest.address: 0.0.0.0
+        state.backend.type: rocksdb
+        state.backend.incremental: true
+        state.checkpoints.dir: s3://warehouse/flink-checkpoints
+        s3.endpoint: http://minio:9000
+        s3.path.style.access: true
+      AWS_REGION: us-east-1
+      AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-admin}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-password123}
+    ports:
+      - "8082:8081"
+    volumes: *flink-libs
+
+  flink-taskmanager:
+    image: team1-data/flink:1.20.5
+    build:
+      context: ../..
+      dockerfile: deploy/flink/Dockerfile
+    command: taskmanager
+    depends_on:
+      - flink-jobmanager
+    environment:
+      FLINK_PROPERTIES: |
+        jobmanager.rpc.address: flink-jobmanager
+        taskmanager.memory.process.size: 1536m
+        taskmanager.numberOfTaskSlots: 2
+        s3.endpoint: http://minio:9000
+        s3.path.style.access: true
+      AWS_REGION: us-east-1
+      AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-admin}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-password123}
+    volumes: *flink-libs
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    profiles: ["monitoring"]
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=6h
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "9090:9090"
+    volumes:
+      - "../monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro"
+
+  grafana:
+    image: grafana/grafana:11.3.0
+    profiles: ["monitoring"]
+    depends_on:
+      - prometheus
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+    ports:
+      - "3000:3000"
+    volumes:
+      - "../monitoring/grafana/provisioning:/etc/grafana/provisioning:ro"
+      - "../monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro"
+
+volumes:
+  redpanda-data:
+  minio-data:
+  postgres-data:

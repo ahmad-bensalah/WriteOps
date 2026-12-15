@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Éditeur WriteOps 11.4</title>
+<meta name="claude:search" content="Explication interactive de l'éditeur d'articles WriteOps (étape 11.4) : on choisit une action (modifier, conflit, voir les changements, réécrire avec l'IA, actualités liées) et on suit pas à pas son trajet du navigateur à l'API, la base, Kafka, le worker et Redis. Schéma en forme de carte avec un jeton qui avance, le code réel de chaque étape, et un banc d'essai du diff mot à mot.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a technical explainer for the developer who must defend this code
+   IDEA a survey map of the system: zones are land areas, each action is a magenta route walked stop by stop
+   PICTURE the full-width system map, the route of the chosen action, a token on the current stop
+   COLOUR land #fbfbf2 ground, sea #bfe3ee zone fields, contour brown edges, ink #13242e, route magenta #d6127e
+   TYPE Overpass 800 titles + Overpass text, system mono for code
+   LAYOUT title and action tabs on top, map full width, then step card + step list side by side; phone: stacked */
+:root{color-scheme:light dark;
+--bg:light-dark(#fbfbf2,#0d1c24);--ink:light-dark(#13242e,#e3edf1);--ink2:light-dark(#4b5d66,#9fb4bd);
+--sea:light-dark(#bfe3ee,#123544);--sea2:light-dark(#d9eef4,#102b37);--land:light-dark(#ffffff,#15303c);
+--brown:light-dark(#a8551b,#d58a4f);--line:light-dark(#d6d3c4,#2a4855);--mag:light-dark(#d6127e,#ff5cae);
+--magsoft:light-dark(#fbe3ef,#3a1a2b);--ok:light-dark(#1e6b45,#5fd39a);--okbg:light-dark(#e3f3ea,#163a2a);
+--bad:light-dark(#b42318,#ff8a80);--badbg:light-dark(#fde8e6,#3b1c1a);--code:light-dark(#f3f1e6,#0a1820)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:24px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Overpass,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(24px,4vw,56px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-weight:800;font-size:clamp(32px,4.4vw,48px);line-height:1.05;letter-spacing:-.02em;margin:0;text-wrap:balance}
+h2{font-weight:800;font-size:28px;line-height:1.1;letter-spacing:-.01em;margin:0 0 8px}
+p{margin:0}
+.lead{max-width:68ch;color:var(--ink2);margin-top:12px}
+.tabs{display:flex;flex-wrap:wrap;gap:8px;margin-top:24px}
+.tabs button{font:600 15px Overpass,sans-serif;min-height:44px;padding:0 16px;border-radius:999px;border:1.5px solid var(--line);background:var(--land);color:var(--ink);cursor:pointer}
+.tabs button[aria-pressed=true]{background:var(--mag);border-color:var(--mag);color:#fff}
+.tabs button:focus-visible,.nav button:focus-visible,.steps button:focus-visible,textarea:focus-visible{outline:3px solid var(--mag);outline-offset:2px}
+.map{margin-top:16px;border:1.5px solid var(--brown);border-radius:14px;background:var(--sea2);overflow:hidden}
+.fig{position:relative;min-height:400px}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.fig svg text{paint-order:stroke;stroke:var(--land);stroke-width:4px;stroke-linejoin:round}
+#tok{transition:transform .45s cubic-bezier(.3,.7,.2,1)}
+@media(prefers-reduced-motion:reduce){#tok{transition:none}}
+.legend{display:flex;flex-wrap:wrap;gap:6px 18px;padding:10px 16px;border-top:1px solid var(--line);font-size:13px;color:var(--ink2);background:var(--land)}
+.legend i{display:inline-block;width:22px;height:0;border-top:3px solid var(--mag);vertical-align:middle;margin-right:6px}
+.legend i.d{border-top:2px dashed var(--mag);opacity:.5}
+.walk{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:20px;margin-top:20px}
+.card{background:var(--land);border:1px solid var(--line);border-radius:14px;padding:22px}
+.count{font-size:13px;color:var(--ink2)}
+.card h3{font-size:22px;font-weight:800;line-height:1.2;margin:4px 0 10px}
+.where{display:inline-block;font-size:13px;font-weight:600;color:var(--brown);margin-bottom:6px}
+pre{overflow-x:auto;background:var(--code);border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin:14px 0 0;font:13.5px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.nav{display:flex;gap:8px;margin-top:18px;align-items:center;flex-wrap:wrap}
+.nav button{font:600 15px Overpass,sans-serif;min-height:44px;padding:0 18px;border-radius:10px;border:1.5px solid var(--line);background:var(--land);color:var(--ink);cursor:pointer}
+.nav button.go{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.nav button:disabled{opacity:.4;cursor:default}
+.nav span{font-size:13px;color:var(--ink2)}
+.steps{list-style:none;margin:0;padding:0;counter-reset:s}
+.steps li+li{border-top:1px solid var(--line)}
+.steps button{all:unset;box-sizing:border-box;display:grid;grid-template-columns:28px 1fr;gap:10px;width:100%;padding:10px 4px;cursor:pointer;font-size:15px;line-height:1.35;min-height:44px;align-items:center}
+.steps b{display:grid;place-items:center;width:26px;height:26px;border-radius:50%;border:1.5px solid var(--line);font-size:13px}
+.steps .done b{background:var(--magsoft);border-color:var(--mag);color:var(--mag)}
+.steps .now b{background:var(--mag);border-color:var(--mag);color:#fff}
+.steps .now{font-weight:600}
+.split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;margin-top:18px}
+label{display:block;font-weight:600;font-size:15px;margin-bottom:6px}
+textarea{width:100%;min-height:150px;font:16px/1.6 Overpass,sans-serif;color:var(--ink);background:var(--land);border:1.5px solid var(--line);border-radius:10px;padding:10px 12px;resize:vertical}
+.out{margin-top:16px;background:var(--land);border:1px solid var(--line);border-radius:12px;padding:18px;white-space:pre-wrap;font-size:17px;line-height:1.75}
+ins{background:var(--okbg);color:var(--ok);text-decoration:underline;border-radius:3px}
+del{background:var(--badbg);color:var(--bad);border-radius:3px}
+.tally{display:flex;gap:18px;margin-top:12px;font-size:15px;font-weight:600}
+.tally .a{color:var(--ok)}.tally .r{color:var(--bad)}
+.alt{background:var(--sea2)}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px;background:var(--land);border-radius:12px;overflow:hidden}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:13px;color:var(--ink2);font-weight:600;background:var(--code)}
+code{font:14px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow-wrap:anywhere}
+.small{font-size:13px;color:var(--ink2);margin-top:10px}
+@media(max-width:860px){.walk{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.split{grid-template-columns:minmax(0,1fr)}.fig{min-height:440px}
+table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 10px;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;color:var(--ink2);font-size:12px}}
+</style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<section class="band"><div class="wrap">
+  <h1>Comment marche l'éditeur (étape 11.4)</h1>
+  <p class="lead">Choisis une action. Le trait magenta montre le chemin qu'elle prend dans le système ; avance avec <b>Suivant</b> (ou les flèches du clavier) pour voir chaque arrêt, le vrai code et ce qui se passe.</p>
+  <div class="tabs" id="tabs" role="group" aria-label="Action"></div>
+  <div class="map">
+    <div class="fig"><svg id="svg" role="img" aria-label="Carte du système : navigateur, Next.js, API, données, Kafka, worker IA et Redis, avec le chemin de l'action choisie"></svg></div>
+    <div class="legend"><span><i></i>chemin déjà parcouru</span><span><i class="d"></i>chemin à venir</span><span>cercle magenta = où on est</span></div>
+  </div>
+  <div class="walk">
+    <div class="card" aria-live="polite">
+      <p class="count" id="count"></p>
+      <h3 id="st"></h3>
+      <span class="where" id="where"></span>
+      <p id="sd"></p>
+      <pre id="sc"></pre>
+      <div class="nav">
+        <button id="prev" type="button">← Précédent</button>
+        <button id="next" type="button" class="go">Suivant →</button>
+        <span>ou ← → au clavier</span>
+      </div>
+    </div>
+    <div class="card"><p class="count" style="margin-bottom:6px">Toutes les étapes</p><ol class="steps" id="list"></ol></div>
+  </div>
+</div></section>
+
+<section class="band alt"><div class="wrap">
+  <h2>Essaie le diff toi-même</h2>
+  <p class="lead" style="margin-top:0">C'est le même code que <code>web/lib/diff.ts</code>. On coupe les deux textes en mots, on cherche la plus longue suite de mots communs (LCS) ; le reste est « ajouté » ou « enlevé ». Change le texte de droite.</p>
+  <div class="split">
+    <div><label for="before">Brouillon de l'IA (version generated)</label><textarea id="before">The Sfax desalination plant began supplying drinking water to the city on Monday.
+
+The plant has a first-phase capacity of 100,000 cubic metres per day.</textarea></div>
+    <div><label for="after">Texte du journaliste (version edited)</label><textarea id="after">The Sfax desalination plant began supplying drinking water to the city on Monday, the National Water Utility said.
+
+The plant has a first-phase capacity of 100,000 cubic metres a day.</textarea></div>
+  </div>
+  <div class="tally"><span class="a" id="na"></span><span class="r" id="nr"></span></div>
+  <div class="out" id="out"></div>
+  <p class="small">Exemple de démonstration (inspiré de l'article de test « Sfax »).</p>
+</div></section>
+
+<section class="band"><div class="wrap">
+  <h2>Les règles, en un tableau</h2>
+  <p class="lead" style="margin-top:0;margin-bottom:16px">C'est l'API qui décide (<code>api/app/services/articles.py</code>). La page cache juste les boutons qu'on n'a pas le droit d'utiliser.</p>
+  <div class="scroll"><table class="stack">
+    <thead><tr><th>Action</th><th>Appel</th><th>Qui</th><th>Statuts permis</th><th>Si refusé</th><th>Testé le 08/12</th></tr></thead>
+    <tbody>
+      <tr><td>Modifier</td><td><code>PATCH /draft</code> + <code>If-Match</code></td><td>propriétaire ou admin</td><td>DRAFT_READY, IN_REVIEW, CHANGES_REQUESTED</td><td>403 pas propriétaire · 428 sans If-Match · 412 numéro périmé · 409 mauvais statut</td><td>428, 412, 403, 200, puis 412</td></tr>
+      <tr><td>Voir les changements</td><td><code>GET /versions</code></td><td>tous ceux qui peuvent lire l'article</td><td>tous</td><td>404 si pas accès</td><td>versions <code>generated → edited</code></td></tr>
+      <tr><td>Réécrire avec l'IA</td><td><code>POST /regenerate</code></td><td>propriétaire ou admin</td><td>DRAFT_READY, IN_REVIEW, CHANGES_REQUESTED</td><td>403 · 409</td><td>202 → prêt en 12 s</td></tr>
+      <tr><td>Actualités liées</td><td><code>GET /retrieval/search</code></td><td>tout utilisateur connecté</td><td>tous</td><td>503 si Qdrant est arrêté → « archive offline »</td><td>« miners pension » → gov.uk ; « Sfax » → vide</td></tr>
+    </tbody>
+  </table></div>
+  <p class="small">Chaque sauvegarde crée une nouvelle ligne dans <code>article_versions</code> : rien n'est jamais écrasé. C'est ce qui permet le diff et, à l'étape 11.5, l'historique.</p>
+</div></section>
+
+<script>
+{
+const ZONES = ["Navigateur", "Next.js :3001", "API :8000", "Données", "Kafka · IA · Redis"];
+const ST = {
+  ui:     [0, 0, "Page article", "page.tsx"],
+  apits:  [0, 1, "api.ts", "fetch()"],
+  proxy:  [1, 0, "Proxy", "/api/v1 → :8000"],
+  router: [2, 0, "Router", "articles.py"],
+  svc:    [2, 1, "Service", "règles + statut"],
+  stream: [2, 2, "Stream SSE", "stream.py"],
+  db:     [3, 0, "Versions", "article_versions"],
+  outbox: [3, 1, "Outbox", "même transaction"],
+  qdrant: [3, 2, "Qdrant", "archive news"],
+  kafka:  [4, 0, "Redpanda", "relay 500 ms"],
+  worker: [4, 1, "Worker IA", "graphe LangGraph"],
+  redis:  [4, 2, "Redis", "tokens:{id}"]
+};
+const S = (at, t, d, code, edge, from) => ({ at, t, d, code, edge, from });
+
+const SCEN = [
+ { k: "edit", name: "Modifier et enregistrer", steps: [
+  S("ui", "Tu cliques sur Edit", "Le texte devient une zone de saisie (composant EditDraft). Le bouton « Save changes » reste gris tant que tu n'as rien changé.", `{mode === "edit" && canEdit
+  ? <EditDraft article={article} onSaved={...} />
+  : <Body text={v.body} />}`),
+  S("apits", "Save appelle saveDraft()", "La page envoie le texte ET le numéro de version qu'elle a lu (lock_version = 4). Ce numéro est la clé de la protection contre l'écrasement.", `saveDraft(article.article_id, text, article.lock_version)
+
+// web/lib/api.ts
+headers: { "If-Match": \`"\${lockVersion}"\` }`, "saveDraft()"),
+  S("proxy", "La requête passe par le site", "Le navigateur appelle le site lui-même (:3001). Next.js relaie vers l'API (:8000). Même adresse, donc les cookies de connexion partent avec la requête.", `PATCH /api/v1/articles/article-cdd7…/draft
+If-Match: "4"
+{"body": "Sfax desalination plant starts…"}`, "PATCH /draft"),
+  S("router", "Le router lit If-Match", "Le router ne décide rien : il lit l'en-tête et passe la main au service.", `@router.patch("/{article_id}/draft")
+async def save_draft(..., if_match = Header(alias="If-Match")):
+    await service.save_draft(db, user, article, update, if_match)`, "→ :8000"),
+  S("svc", "Le service vérifie 3 choses", "1. Tu es le propriétaire ? Sinon 403.  2. If-Match est là ? Sinon 428.  3. Le numéro est le même qu'en base ? Sinon 412. Si tout va bien : statut → IN_REVIEW, lock_version 4 → 5.", `require_owner(user, article)        # 403
+check_if_match(article, if_match)   # 428 / 412
+_move(article, "edit")              # IN_REVIEW, lock_version += 1`),
+  S("db", "Une nouvelle version est écrite", "Une NOUVELLE ligne kind = \"edited\". La version de l'IA (generated) reste intacte. C'est pour ça qu'on peut comparer après.", `version = ArticleVersion(kind="edited", body=update.body, ...)
+db.add(version)   # nouvelle ligne, jamais d'UPDATE
+await db.commit()`, "INSERT"),
+  S("ui", "200 : la page se met à jour", "L'API renvoie l'article à jour avec ETag \"5\". onSaved remplace l'article dans la page et repasse en mode Read. Tu vois « edited version · 314 words ».", `HTTP/1.1 200 OK
+ETag: "5"
+{"status": "IN_REVIEW", "lock_version": 5,
+ "latest_version": {"kind": "edited", ...}}`, "200 + ETag \"5\"", "router")
+ ]},
+ { k: "conflict", name: "Conflit (412)", steps: [
+  S("ui", "Deux onglets, même article", "Tu ouvres l'article dans l'onglet A et l'onglet B. Les deux ont lu lock_version = 4.", `Onglet A : lock_version = 4
+Onglet B : lock_version = 4`),
+  S("db", "L'onglet A enregistre", "Le parcours « Modifier » se fait normalement : nouvelle version, et l'article passe à lock_version = 5.", `Onglet A : PATCH If-Match "4" → 200
+article.lock_version : 4 → 5`, "A : PATCH → 200"),
+  S("proxy", "L'onglet B enregistre aussi", "L'onglet B ne sait pas que A a changé l'article. Il envoie son vieux numéro 4.", `PATCH /api/v1/articles/…/draft
+If-Match: "4"`, "B : PATCH If-Match \"4\"", "ui"),
+  S("svc", "Le service refuse : 412", "4 ≠ 5 : l'API lève une erreur 412 et n'écrit RIEN. Le travail de l'onglet A n'est pas écrasé en silence.", `sent = if_match.strip('"')        # "4"
+if sent != str(article.lock_version):  # "5"
+    raise Problem(412, "article is now at version 5, you sent 4")`, "check_if_match"),
+  S("ui", "La page explique quoi faire", "La page voit 412 : elle affiche le message et remplace Save par Reload. Ton texte reste dans la zone, tu peux le copier avant de recharger.", `if (err instanceof ApiError && err.status === 412) {
+  setStale(true);
+  setError("This article changed since you opened it. Copy your text, reload…");
+}`, "412", "router")
+ ]},
+ { k: "diff", name: "Voir les changements", steps: [
+  S("ui", "Tu cliques sur Changes", "Le composant Changes s'affiche. Il a besoin de la version de l'IA, que la page n'a pas encore.", `{mode === "changes" && <Changes article={article} />}`),
+  S("apits", "getVersions()", "On demande toutes les versions de l'article.", `export const getVersions = (id) =>
+  api<Version[]>(\`/articles/\${id}/versions\`);`, "getVersions()"),
+  S("proxy", "GET /versions", "Même chemin que d'habitude : le site relaie vers l'API.", `GET /api/v1/articles/article-cdd7…/versions`, "GET /versions"),
+  S("router", "Le router lit la base", "Pas de règle spéciale : quiconque peut lire l'article peut voir ses versions.", `@router.get("/{article_id}/versions")
+async def versions(...):
+    return await repo.versions(db, article.article_id)`, "→ :8000"),
+  S("db", "Toutes les versions, dans l'ordre", "De la plus vieille à la plus récente. Dans notre test : generated → edited.", `SELECT * FROM article_versions
+WHERE article_id = :id
+ORDER BY created_at`, "SELECT"),
+  S("ui", "Le diff se calcule dans le navigateur", "On prend la DERNIÈRE version generated (l'IA) et le texte actuel. wordDiff les compare : vert souligné = ajouté, rouge barré = enlevé. Essaie-le plus bas sur cette page.", `const ai = [...list].reverse().find(x => x.kind === "generated").body;
+const parts = wordDiff(ai, current.body);`, "200 [versions]", "router")
+ ]},
+ { k: "rewrite", name: "Réécrire avec l'IA", steps: [
+  S("ui", "Rewrite with AI", "Un petit panneau s'ouvre : tu écris ce que l'IA doit changer, par exemple « Shorter: about 150 words ».", `<RewritePanel article={article} onDone={onChange} />`),
+  S("apits", "regenerateArticle()", "La page envoie les instructions (ou null si vide).", `api(\`/articles/\${id}/regenerate\`, {
+  method: "POST",
+  body: JSON.stringify({ instructions })
+})`, "regenerateArticle()"),
+  S("proxy", "POST /regenerate", "Le site relaie vers l'API.", `POST /api/v1/articles/article-cdd7…/regenerate
+{"instructions": "Shorter: about 150 words."}`, "POST /regenerate"),
+  S("router", "Le router", "Il appelle le service et répondra 202 (« accepté, je travaille en arrière-plan »).", `@router.post("/{article_id}/regenerate", status_code=202)`, "→ :8000"),
+  S("svc", "Le service change le statut", "Propriétaire ? Statut permis ? Alors statut → QUEUED et un nouvel execution_id (une nouvelle trace, avec ses propres coûts).", `require_owner(user, article)
+_move(article, "regenerate")             # → QUEUED
+article.current_execution_id = uuid4().hex`),
+  S("outbox", "L'événement va dans l'outbox", "L'événement article.regeneration-requested est écrit dans la table outbox, dans la MÊME transaction que le statut : les deux réussissent, ou aucun.", `events.regeneration_requested(db, article,
+    instructions=instructions, ...)
+await db.commit()   # statut + événement ensemble`, "même transaction"),
+  S("ui", "202 tout de suite", "L'API répond en quelques millisecondes. La page reçoit status = QUEUED et passe en vue « live ». useArticleStream vide l'ancien texte (c'était le bug corrigé).", `HTTP/1.1 202 Accepted
+{"status": "QUEUED", ...}
+
+// useArticleStream : nouveau run → setDraft("")`, "202 QUEUED", "router"),
+  S("kafka", "Le relay envoie l'événement", "Toutes les 500 ms, le relay lit l'outbox et publie l'événement dans Redpanda (Kafka).", `topic : article.regeneration-requested
+{"article_id": "article-cdd7…",
+ "instructions": "Shorter: about 150 words."}`, "relay", "outbox"),
+  S("worker", "Le worker reprend le graphe", "Le graphe était en pause à human_review (sauvegardé dans Postgres). Il reprend directement à « write » avec les instructions : extract et research ne sont pas refaits.", `if paused and event_type == "article.regeneration-requested":
+    return Decision("regenerate")
+# resume = {"action": "regenerate", "instructions": ...}`, "consume"),
+  S("redis", "Chaque morceau va dans Redis", "Pendant l'écriture, chaque morceau de texte est publié sur le canal Redis tokens:{article_id}.", `await self.publish("token", {"t": " The"})
+# canal : tokens:article-cdd7…`, "PUBLISH"),
+  S("stream", "L'API écoute Redis", "La route SSE de l'API est abonnée au canal et envoie chaque morceau au navigateur : événements node, token, done.", `event: token
+data: {"t": " The"}
+
+event: done
+data: {"status": "DRAFT_READY"}`, "SUBSCRIBE"),
+  S("ui", "Le texte s'écrit sous tes yeux", "Mot par mot. À « done », la page relit l'article : nouvelle version generated, et l'éditeur revient. Mesuré : 202, GENERATING en 3 s, prêt en 12 s (303 mots : le modèle gratuit n'a pas suivi « 150 mots »).", `versions : generated(309w) → edited(314w) → generated(303w)`, "SSE via le proxy")
+ ]},
+ { k: "news", name: "Actualités liées", steps: [
+  S("ui", "Onglet Related news", "Le composant RelatedNews cherche dans l'archive avec le titre de l'article.", `{tab === "news" && <RelatedNews article={article} />}`),
+  S("apits", "searchNews(titre, langue)", "5 résultats max, toutes dates (days=0).", `api(\`/retrieval/search?q=\${title}&language=en&days=0&k=5\`)`, "searchNews()"),
+  S("proxy", "GET /retrieval/search", "Le site relaie vers l'API.", `GET /api/v1/retrieval/search?q=Sfax+desalination…&k=5`, "GET /search"),
+  S("router", "retrieval.py", "Le même endpoint que Team 3 utilise pour Ragas. Si Qdrant est arrêté : 503.", `hits = await retriever.search(q, languages=[language],
+                              limit=k, mode="rerank")`, "→ :8000"),
+  S("qdrant", "Recherche hybride + reranker", "Sens (vecteurs e5) + mots-clés (BM25), fusion RRF, puis le reranker garde ce qui parle vraiment du sujet. C'est le même moteur que l'agent (étape 9).", `hybrid top 30 → rerank → top 5
+seuil du reranker : -3 (le hors-sujet est écarté)`, "search"),
+  S("ui", "La liste s'affiche", "Chaque résultat : titre avec lien, extrait, date. Pour « Sfax » la liste est vide : l'archive n'a que des news UK (gov.uk). Avec « miners pension » : « Chancellor ends decades-long injustice for former miners… ».", `Sfax            → []   « No related news in the archive. »
+miners pension  → gov.uk (8,6 s au 1er appel : chargement des modèles)
+Qdrant arrêté   → 503 → « The news archive is offline right now. »`, "200 [résultats]", "router")
+ ]}
+];
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+let sc = 0, step = 0;
+const svg = $("svg");
+svg.innerHTML = '<g id="base"></g><g id="tok"><circle r="11" fill="var(--mag)"/><text text-anchor="middle" y="4.5" font-size="12" font-weight="800" fill="#fff" style="stroke:none">1</text></g>';
+const base = svg.querySelector("#base"), tok = svg.querySelector("#tok");
+
+function layout(W, H) {
+  const narrow = W < 620, pos = {};
+  if (!narrow) {
+    const cw = W / 5, top = 40, rh = (H - top - 10) / 3;
+    const bw = Math.min(150, cw - 18), bh = 50;
+    for (const [id, [z, r]] of Object.entries(ST)) pos[id] = { x: z * cw + cw / 2, y: top + r * rh + rh / 2, w: bw, h: bh };
+    return { narrow, pos, zones: ZONES.map((n, z) => ({ n, x: z * cw, y: 0, w: cw, h: H })) };
+  }
+  const bandH = H / 5, cw = W / 3, bw = Math.min(132, cw - 12), bh = 46;
+  for (const [id, [z, r]] of Object.entries(ST)) pos[id] = { x: r * cw + cw / 2, y: z * bandH + 20 + (bandH - 20) / 2, w: bw, h: bh };
+  return { narrow, pos, zones: ZONES.map((n, z) => ({ n, x: 0, y: z * bandH, w: W, h: bandH })) };
+}
+
+function draw() {
+  const W = svg.clientWidth, H = svg.clientHeight;
+  if (!W || !H) return;
+  const L = layout(W, H), steps = SCEN[sc].steps, cur = steps[step];
+  const used = new Set(steps.map((s) => s.at));
+  let o = "";
+  L.zones.forEach((z, i) => {
+    o += `<rect x="${z.x}" y="${z.y}" width="${z.w}" height="${z.h}" fill="${i % 2 ? "var(--sea)" : "var(--sea2)"}"/>`;
+    o += `<text x="${z.x + 10}" y="${z.y + (L.narrow ? 15 : 24)}" font-size="13" font-weight="600" fill="var(--brown)">${esc(z.n)}</text>`;
+  });
+  // route segments
+  steps.forEach((s, i) => {
+    if (i === 0) return;
+    const a = L.pos[s.from || steps[i - 1].at], b = L.pos[s.at];
+    if (!a || !b || a === b) return;
+    const doneSeg = i <= step;
+    o += `<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="var(--mag)" stroke-width="${doneSeg ? 3.5 : 2}" ${doneSeg ? "" : 'stroke-dasharray="6 6" opacity=".45"'} stroke-linecap="round"/>`;
+  });
+  for (const [id, [, , n, sub]] of Object.entries(ST)) {
+    const p = L.pos[id], on = used.has(id), here = cur.at === id;
+    o += `<g opacity="${on ? 1 : 0.35}"><rect x="${p.x - p.w / 2}" y="${p.y - p.h / 2}" width="${p.w}" height="${p.h}" rx="9" fill="var(--land)" stroke="${here ? "var(--mag)" : on ? "var(--ink)" : "var(--line)"}" stroke-width="${here ? 3 : 1.2}"/>`;
+    o += `<text x="${p.x}" y="${p.y - 3}" text-anchor="middle" font-size="${L.narrow ? 12.5 : 14}" font-weight="800" fill="var(--ink)" style="stroke:none">${esc(n)}</text>`;
+    o += `<text x="${p.x}" y="${p.y + 14}" text-anchor="middle" font-size="${L.narrow ? 10.5 : 11.5}" fill="var(--ink2)" style="stroke:none">${esc(L.narrow && sub.length > 15 ? sub.slice(0, 14) + "…" : sub)}</text></g>`;
+  }
+  // label of the segment that leads to the current step
+  if (cur.edge && step > 0) {
+    const a = L.pos[cur.from || steps[step - 1].at], b = L.pos[cur.at];
+    if (a && b && a !== b) {
+      const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2 - 8;
+      o += `<text x="${mx}" y="${my}" text-anchor="middle" font-size="13" font-weight="600" fill="var(--mag)">${esc(cur.edge)}</text>`;
+    }
+  }
+  const p = L.pos[cur.at];
+  base.innerHTML = o;
+  tok.style.transform = `translate(${p.x + p.w / 2 - 4}px,${p.y - p.h / 2 + 4}px)`;
+  tok.querySelector("text").textContent = String(step + 1);
+}
+
+function render() {
+  const steps = SCEN[sc].steps, s = steps[step];
+  $("count").textContent = `${SCEN[sc].name} · étape ${step + 1} / ${steps.length}`;
+  $("st").textContent = s.t;
+  $("where").textContent = `${ST[s.at][2]} — ${ST[s.at][3]}`;
+  $("sd").textContent = s.d;
+  $("sc").textContent = s.code;
+  $("prev").disabled = step === 0;
+  $("next").textContent = step === steps.length - 1 ? "Recommencer ↺" : "Suivant →";
+  $("list").innerHTML = steps.map((x, i) => `<li><button type="button" data-i="${i}" class="${i < step ? "done" : i === step ? "now" : ""}"><b>${i + 1}</b><span>${esc(x.t)}</span></button></li>`).join("");
+  $("tabs").querySelectorAll("button").forEach((b, i) => b.setAttribute("aria-pressed", String(i === sc)));
+  draw();
+}
+
+$("tabs").innerHTML = SCEN.map((s, i) => `<button type="button" data-s="${i}" aria-pressed="false">${esc(s.name)}</button>`).join("");
+$("tabs").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; sc = +b.dataset.s; step = 0; render(); });
+$("list").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; step = +b.dataset.i; render(); });
+const go = (d) => { const n = SCEN[sc].steps.length; step = d > 0 && step === n - 1 ? 0 : Math.max(0, Math.min(n - 1, step + d)); render(); };
+$("prev").addEventListener("click", () => go(-1));
+$("next").addEventListener("click", () => go(1));
+document.addEventListener("keydown", (e) => {
+  if (e.target.closest("textarea")) return;
+  if (e.key === "ArrowRight") go(1);
+  if (e.key === "ArrowLeft") go(-1);
+});
+const ro = new ResizeObserver(draw);
+ro.observe(svg);
+
+// --- the same word diff as web/lib/diff.ts ---
+function wordDiff(before, after) {
+  const a = before.split(/(\s+)/), b = after.split(/(\s+)/);
+  const lcs = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0));
+  for (let i = a.length - 1; i >= 0; i--)
+    for (let j = b.length - 1; j >= 0; j--)
+      lcs[i][j] = a[i] === b[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
+  const parts = [];
+  const push = (kind, text) => { const l = parts[parts.length - 1]; if (l && l.kind === kind) l.text += text; else parts.push({ kind, text }); };
+  let i = 0, j = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) { push("same", a[i]); i++; j++; }
+    else if (lcs[i + 1][j] >= lcs[i][j + 1]) push("removed", a[i++]);
+    else push("added", b[j++]);
+  }
+  while (i < a.length) push("removed", a[i++]);
+  while (j < b.length) push("added", b[j++]);
+  return parts;
+}
+function runDiff() {
+  const parts = wordDiff($("before").value, $("after").value);
+  const n = (k) => parts.filter((p) => p.kind === k).reduce((s, p) => s + (p.text.trim() ? p.text.trim().split(/\s+/).length : 0), 0);
+  $("na").textContent = `+${n("added")} mots ajoutés`;
+  $("nr").textContent = `−${n("removed")} mots enlevés`;
+  $("out").innerHTML = parts.map((p) => p.kind === "same" ? esc(p.text) : p.kind === "added" ? `<ins>${esc(p.text)}</ins>` : `<del>${esc(p.text)}</del>`).join("");
+}
+$("before").addEventListener("input", runDiff);
+$("after").addEventListener("input", runDiff);
+
+render();
+runDiff();
+}
+</script>
+</body>
+</html>

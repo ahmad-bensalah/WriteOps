@@ -1,0 +1,16 @@
+.env
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+web/node_modules/
+web/.next/
+.fastembed_cache/
+models/
+.env.*
+!.env.example
+web/tsconfig.tsbuildinfo
+# written by `next dev` (Next.js agent files): not part of the project
+web/AGENTS.md
+web/CLAUDE.md

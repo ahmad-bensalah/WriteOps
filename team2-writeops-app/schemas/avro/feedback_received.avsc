@@ -1,0 +1,168 @@
+{
+  "type": "record",
+  "name": "FeedbackReceived",
+  "namespace": "writeops.events",
+  "doc": "Journalist feedback. Team 1 fields unchanged; Team 2 adds optional fields (handbook \u00a717.1).",
+  "fields": [
+    {
+      "name": "event_id",
+      "type": "string"
+    },
+    {
+      "name": "event_type",
+      "type": "string"
+    },
+    {
+      "name": "event_time",
+      "type": "long"
+    },
+    {
+      "name": "ingested_at",
+      "type": "long"
+    },
+    {
+      "name": "source",
+      "type": "string"
+    },
+    {
+      "name": "schema_version",
+      "type": "int",
+      "default": 1
+    },
+    {
+      "name": "payload",
+      "type": {
+        "type": "record",
+        "name": "FeedbackPayload",
+        "fields": [
+          {
+            "name": "feedback_id",
+            "type": "string"
+          },
+          {
+            "name": "article_id",
+            "type": [
+              "null",
+              "string"
+            ],
+            "default": null,
+            "doc": "Team 2 article identifier when known"
+          },
+          {
+            "name": "doc_id",
+            "type": "string"
+          },
+          {
+            "name": "created_at",
+            "type": "long",
+            "doc": "UTC epoch milliseconds"
+          },
+          {
+            "name": "correction_type",
+            "type": "string",
+            "doc": "factual_error|missing_info|style|grammar|structure|tone|other"
+          },
+          {
+            "name": "original_text",
+            "type": [
+              "null",
+              "string"
+            ],
+            "default": null
+          },
+          {
+            "name": "corrected_text",
+            "type": "string"
+          },
+          {
+            "name": "comment",
+            "type": [
+              "null",
+              "string"
+            ],
+            "default": null
+          },
+          {
+            "name": "reviewer_id",
+            "type": [
+              "null",
+              "string"
+            ],
+            "default": null
+          },
+          {
+            "name": "execution_id",
+            "type": [
+              "null",
+              "string"
+            ],
+            "default": null,
+            "doc": "Langfuse trace id (Team 3 joins feedback with traces)"
+          },
+          {
+            "name": "rating",
+            "type": [
+              "null",
+              "int"
+            ],
+            "default": null,
+            "doc": "journalist rating 1-5"
+          },
+          {
+            "name": "correction_tags",
+            "type": {
+              "type": "array",
+              "items": "string"
+            },
+            "default": [],
+            "doc": "tags chosen by the human"
+          },
+          {
+            "name": "auto_tags",
+            "type": {
+              "type": "array",
+              "items": {
+                "type": "record",
+                "name": "AutoTag",
+                "fields": [
+                  {
+                    "name": "label",
+                    "type": "string"
+                  },
+                  {
+                    "name": "confidence",
+                    "type": "double"
+                  },
+                  {
+                    "name": "model_version",
+                    "type": "string"
+                  }
+                ]
+              }
+            },
+            "default": [],
+            "doc": "Team 4 classifier suggestions"
+          },
+          {
+            "name": "edited_text",
+            "type": [
+              "null",
+              "string"
+            ],
+            "default": null,
+            "doc": "human version (same as corrected_text, nullable)"
+          },
+          {
+            "name": "prompt_version",
+            "type": [
+              "null",
+              "string"
+            ],
+            "default": null,
+            "doc": "e.g. article-writer:12"
+          }
+        ]
+      }
+    }
+  ]
+}
