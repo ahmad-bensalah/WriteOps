@@ -1,0 +1,42 @@
+# Airflow for the data platform, layered on docker-compose.yml. Start it with `make airflow`.
+#
+# The checkout is mounted at the SAME absolute path as on the host (DATA_PLATFORM_REPO). Spark tasks
+# run `docker run -v $(CURDIR)/...` against the host daemon, so the paths make sees inside
+# this container must also exist on the host. The Makefile exports DATA_PLATFORM_REPO, AIRFLOW_UID
+# and DOCKER_GID.
+services:
+  airflow:
+    image: data-platform/airflow:3.4.1
+    build:
+      context: ../..
+      dockerfile: airflow/Dockerfile
+    profiles: ["airflow"]
+    command:
+      - bash
+      - -c
+      - >-
+        airflow db migrate
+        && airflow pools set spark 1 "one Spark container at a time"
+        && exec airflow standalone
+    depends_on:
+      postgres:
+        condition: service_healthy
+    user: "${AIRFLOW_UID:?run through make airflow}:0"
+    group_add:
+      - "${DOCKER_GID:?run through make airflow}"
+    environment:
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__CORE__PARALLELISM: "2"
+      AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+      AIRFLOW__CORE__DAGS_FOLDER: ${DATA_PLATFORM_REPO}/airflow/dags
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "True"
+      AIRFLOW__DAG_PROCESSOR__REFRESH_INTERVAL: "30"
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${POSTGRES_USER:-writeops}:${POSTGRES_PASSWORD:-writeops}@postgres:5432/airflow
+      DATA_PLATFORM_REPO: ${DATA_PLATFORM_REPO}
+    ports:
+      # Local only: the UI has no login (SIMPLE_AUTH_MANAGER_ALL_ADMINS).
+      - "127.0.0.1:${AIRFLOW_PORT:-8085}:8080"
+    volumes:
+      - "${DATA_PLATFORM_REPO:?run through make airflow}:${DATA_PLATFORM_REPO}"
+      - /var/run/docker.sock:/var/run/docker.sock
+    mem_limit: 2g
