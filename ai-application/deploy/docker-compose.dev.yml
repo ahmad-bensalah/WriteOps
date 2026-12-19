@@ -1,0 +1,106 @@
+# Team 2 - LOCAL DEV services (not the app itself).
+#
+# postgres + redpanda are a LOCAL COPY of Team 1's stack (same images, ports, users, topics),
+# taken from data-platform/deploy/compose/docker-compose.yml, because Team 1's stack
+# is not running on this machine. To use the real Team 1 stack, change DATABASE_URL,
+# KAFKA_BOOTSTRAP and SCHEMA_REGISTRY_URL in .env and do not start these two.
+#
+# qdrant, redis are Team 2's own stores. pgadmin is a dev tool to look at the database.
+#
+#   docker compose -f deploy/docker-compose.dev.yml up -d
+name: team2-dev
+
+services:
+  # --- copy of Team 1: PostgreSQL 16, database writeops_app -------------------------
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: writeops
+      POSTGRES_PASSWORD: writeops
+      POSTGRES_DB: writeops_app
+    ports: ["5432:5432"]
+    volumes: [postgres-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U writeops -d writeops_app"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  # --- copy of Team 1: Redpanda (Kafka API) + Schema Registry -------------------------
+  redpanda:
+    image: redpandadata/redpanda:v24.3.1
+    command:
+      - redpanda
+      - start
+      - --overprovisioned
+      - --smp
+      - "1"
+      - --memory
+      - 1G
+      - --reserve-memory
+      - 0M
+      - --node-id
+      - "0"
+      - --check=false
+      - --kafka-addr
+      - PLAINTEXT://0.0.0.0:9092,EXTERNAL://0.0.0.0:19092
+      - --advertise-kafka-addr
+      - PLAINTEXT://redpanda:9092,EXTERNAL://localhost:19092
+      - --schema-registry-addr
+      - 0.0.0.0:8081
+    ports: ["9092:9092", "19092:19092", "8081:8081", "9644:9644"]
+    volumes: [redpanda-data:/var/lib/redpanda/data]
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster health | grep -q 'Healthy:.*true'"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  # --- dev tool: Redpanda Console to see topics, messages, schemas. http://localhost:8090
+  #     (port 8090, because 8080 is Team 4's classifier)
+  redpanda-console:
+    image: redpandadata/console:v2.8.0
+    environment:
+      KAFKA_BROKERS: redpanda:9092
+      KAFKA_SCHEMAREGISTRY_ENABLED: "true"
+      KAFKA_SCHEMAREGISTRY_URLS: http://redpanda:8081   # decodes Avro messages for display
+      REDPANDA_ADMINAPI_ENABLED: "true"
+      REDPANDA_ADMINAPI_URLS: http://redpanda:9644
+    ports: ["8090:8080"]
+    depends_on:
+      redpanda: {condition: service_healthy}
+
+  # --- Team 2: Qdrant (vector search for RAG). Dashboard: http://localhost:6333/dashboard
+  qdrant:
+    image: qdrant/qdrant:v1.20.3   # same minor as qdrant-client 1.20 (max 1 minor apart)
+    ports: ["6333:6333"]
+    volumes: [qdrant-data:/qdrant/storage]
+
+  # --- Team 2: Redis (pub/sub for live draft tokens) ----------------------------------
+  redis:
+    image: redis:7-alpine
+    ports: ["6379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  # --- dev tool: pgAdmin to browse the database. http://localhost:5050 -----------------
+  pgadmin:
+    image: dpage/pgadmin4:9
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@writeops.dev
+      PGADMIN_DEFAULT_PASSWORD: admin
+      PGADMIN_CONFIG_SERVER_MODE: "False"                   # desktop mode: no pgAdmin login page
+      PGADMIN_CONFIG_MASTER_PASSWORD_REQUIRED: "False"
+    ports: ["5050:80"]
+    volumes:
+      - ./pgadmin/servers.json:/pgadmin4/servers.json:ro    # server already registered
+    depends_on:
+      postgres: {condition: service_healthy}
+
+volumes:
+  postgres-data:
+  redpanda-data:
+  qdrant-data:

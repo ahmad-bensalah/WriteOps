@@ -1,7 +1,0 @@
-{
-  "_note": "Test data for the Step 9 demo. Fictional organisation; the topic matches a real gov.uk news item in data/team1_sample/ so the RAG has something to find.",
-  "title": "Coalfield communities welcome pension transfer for former miners",
-  "language": "en",
-  "target_length_words": 300,
-  "source_text": "Barnsley, 5 December 2026 - The Coalfield Communities Network today welcomed the government's agreement to transfer £1.2 billion to the Mineworkers' Pension Scheme, saying it ends a campaign that former miners and their families have fought for decades.\n\nThe network, which represents 40 local groups in former mining areas of England and Wales, said thousands of retired mineworkers will see higher pensions as a result of the transfer.\n\n\"For thirty years our members have asked for the money that was taken from their scheme to be given back. Today they finally have justice,\" said Margaret Holt, chair of the Coalfield Communities Network.\n\nThe network said it will hold information sessions in 12 towns in January 2027 to explain the changes to scheme members.\n\nAbout the Coalfield Communities Network: a charity founded in 2009 that supports people living in former coalfield areas."
-}

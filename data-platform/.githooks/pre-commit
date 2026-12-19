@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# Pre-commit gate for team1-data.
+# Tracked in .githooks/; enable once per clone with: make hooks
+set -euo pipefail
+
+# Team 1 lives in data-platform/ (Team 2 is next to it); only its files are checked.
+cd "$(git rev-parse --show-toplevel)/data-platform"
+
+fail() {
+  printf 'pre-commit: %s\n' "$*" >&2
+  exit 1
+}
+
+mapfile -d '' staged < <(git diff --cached --name-only --relative --diff-filter=ACMR -z)
+if [ "${#staged[@]}" -eq 0 ]; then
+  exit 0
+fi
+
+# 1. Never commit secrets or key material.
+for f in "${staged[@]}"; do
+  base=${f##*/}
+  case "$base" in
+    .env|.env.*)
+      [ "$base" = ".env.example" ] || fail "refusing to commit secret file: $f"
+      ;;
+    *.pem|*.key|*.p12|*.jks|id_rsa*|id_ed25519*)
+      fail "refusing to commit private key material: $f"
+      ;;
+  esac
+done
+
+# 2. Reject oversized blobs (datasets, model artifacts, jars).
+limit=$((5 * 1024 * 1024))
+for f in "${staged[@]}"; do
+  size=$(git cat-file -s ":$f" 2>/dev/null || printf '0')
+  if [ "$size" -gt "$limit" ]; then
+    fail "refusing to commit $f: $size bytes exceeds the 5 MiB limit"
+  fi
+done
+
+# 3. Lint and format-check staged Python files (project environment from uv).
+py=()
+for f in "${staged[@]}"; do
+  [[ $f == *.py ]] && py+=("$f")
+done
+if [ "${#py[@]}" -gt 0 ]; then
+  command -v uv >/dev/null || fail "uv not found; install uv, then run: uv sync"
+  [ -x .venv/bin/python ] || fail "project environment missing; run: uv sync"
+  uv run --frozen --no-sync ruff check --force-exclude -- "${py[@]}"
+  uv run --frozen --no-sync ruff format --check -- "${py[@]}" ||
+    fail "formatting differs; run: uv run ruff format ${py[*]}"
+fi
+
+# 4. Validate the Compose file whenever it changes (client-side, no daemon needed).
+compose_changed=false
+for f in "${staged[@]}"; do
+  case "$f" in
+    deploy/compose/*.yml|deploy/compose/*.yaml) compose_changed=true ;;
+  esac
+done
+if [ "$compose_changed" = true ]; then
+  command -v docker >/dev/null || fail "docker CLI not found; cannot validate the Compose file"
+  args=(-f deploy/compose/docker-compose.yml)
+  [ -f .env ] && args+=(--env-file .env)
+  docker compose "${args[@]}" config -q || fail "docker compose config validation failed"
+fi
+
+# 5. Enforce the Avro contract (envelope + BACKWARD compatibility with HEAD).
+if [ -d schemas/avro ]; then
+  command -v uv >/dev/null || fail "uv not found; install uv, then run: uv sync"
+  [ -x .venv/bin/python ] || fail "project environment missing; run: uv sync"
+  uv run --frozen --no-sync python scripts/check_schemas.py
+fi
+
+# 6. Run the unit suite once it exists.
+if [ -d tests/unit ] && [ -n "$(find tests/unit -name 'test_*.py' -print -quit)" ]; then
+  command -v uv >/dev/null || fail "uv not found; install uv, then run: uv sync"
+  [ -x .venv/bin/python ] || fail "project environment missing; run: uv sync"
+  uv run --frozen --no-sync pytest tests/unit -q
+fi
+
+printf 'pre-commit: ok\n'
