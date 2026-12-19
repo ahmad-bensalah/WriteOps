@@ -1,0 +1,111 @@
+{
+  "type": "record",
+  "name": "PromptCandidateEvaluated",
+  "namespace": "writeops.events",
+  "doc": "Offline evaluation of a candidate against its baseline finished. Emitted by llmops-eval-runner.",
+  "fields": [
+    {
+      "name": "event_id",
+      "type": "string",
+      "doc": "Deterministic dedup key, e.g. sha256('<event_type>:' + entity_id)"
+    },
+    {
+      "name": "event_type",
+      "type": "string",
+      "doc": "Topic/event name, e.g. press-release.received"
+    },
+    {
+      "name": "event_time",
+      "type": "long",
+      "doc": "Business time in UTC epoch milliseconds; plain long because Flink 1.20 avro-confluent cannot derive TIMESTAMP_LTZ"
+    },
+    {
+      "name": "ingested_at",
+      "type": "long",
+      "doc": "Producer time in UTC epoch milliseconds; plain long"
+    },
+    {
+      "name": "source",
+      "type": "string",
+      "doc": "Producer or system that emitted the event"
+    },
+    {
+      "name": "schema_version",
+      "type": "int",
+      "default": 1
+    },
+    {
+      "name": "payload",
+      "type": {
+        "type": "record",
+        "name": "PromptCandidateEvaluatedPayload",
+        "fields": [
+          {
+            "name": "candidate_id",
+            "type": "string"
+          },
+          {
+            "name": "prompt_name",
+            "type": "string"
+          },
+          {
+            "name": "candidate_version",
+            "type": "int"
+          },
+          {
+            "name": "baseline_version",
+            "type": "int"
+          },
+          {
+            "name": "gates_passed",
+            "type": "boolean"
+          },
+          {
+            "name": "failed_gates",
+            "type": {
+              "type": "array",
+              "items": "string"
+            },
+            "default": []
+          },
+          {
+            "name": "cases",
+            "type": "int"
+          },
+          {
+            "name": "evaluated_at",
+            "type": "long",
+            "doc": "UTC epoch milliseconds"
+          },
+          {
+            "name": "dataset_snapshot_id",
+            "type": [
+              "null",
+              "long"
+            ],
+            "default": null,
+            "doc": "Iceberg snapshot of gold.llm_eval_set, when used"
+          },
+          {
+            "name": "judge_model",
+            "type": [
+              "null",
+              "string"
+            ],
+            "default": null,
+            "doc": "judge model id, when a judge metric ran"
+          },
+          {
+            "name": "report_uri",
+            "type": [
+              "null",
+              "string"
+            ],
+            "default": null,
+            "doc": "where the JSON report is stored"
+          }
+        ]
+      }
+    }
+  ]
+}

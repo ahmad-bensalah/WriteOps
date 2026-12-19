@@ -1,0 +1,92 @@
+{
+  "type": "record",
+  "name": "PromptVersionPromoted",
+  "namespace": "writeops.events",
+  "doc": "A registry label moved to a prompt version (promotion or rollback). Emitted by llmops-prompt-registry.",
+  "fields": [
+    {
+      "name": "event_id",
+      "type": "string",
+      "doc": "Deterministic dedup key, e.g. sha256('<event_type>:' + entity_id)"
+    },
+    {
+      "name": "event_type",
+      "type": "string",
+      "doc": "Topic/event name, e.g. press-release.received"
+    },
+    {
+      "name": "event_time",
+      "type": "long",
+      "doc": "Business time in UTC epoch milliseconds; plain long because Flink 1.20 avro-confluent cannot derive TIMESTAMP_LTZ"
+    },
+    {
+      "name": "ingested_at",
+      "type": "long",
+      "doc": "Producer time in UTC epoch milliseconds; plain long"
+    },
+    {
+      "name": "source",
+      "type": "string",
+      "doc": "Producer or system that emitted the event"
+    },
+    {
+      "name": "schema_version",
+      "type": "int",
+      "default": 1
+    },
+    {
+      "name": "payload",
+      "type": {
+        "type": "record",
+        "name": "PromptVersionPromotedPayload",
+        "fields": [
+          {
+            "name": "prompt_name",
+            "type": "string"
+          },
+          {
+            "name": "label",
+            "type": "string",
+            "doc": "staging|production-canary|production"
+          },
+          {
+            "name": "version",
+            "type": "int"
+          },
+          {
+            "name": "previous_version",
+            "type": [
+              "null",
+              "int"
+            ],
+            "default": null,
+            "doc": "version the label pointed to before"
+          },
+          {
+            "name": "reason",
+            "type": "string",
+            "doc": "promotion|rollback"
+          },
+          {
+            "name": "actor",
+            "type": "string"
+          },
+          {
+            "name": "candidate_id",
+            "type": [
+              "null",
+              "string"
+            ],
+            "default": null,
+            "doc": "registry candidate, when the version came from one"
+          },
+          {
+            "name": "promoted_at",
+            "type": "long",
+            "doc": "UTC epoch milliseconds"
+          }
+        ]
+      }
+    }
+  ]
+}

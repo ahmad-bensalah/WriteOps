@@ -1,0 +1,93 @@
+{
+  "type": "record",
+  "name": "PromptCandidateCreated",
+  "namespace": "writeops.events",
+  "doc": "A new prompt candidate entered the registry (from a human or the improvement engine). Emitted by llmops-prompt-registry.",
+  "fields": [
+    {
+      "name": "event_id",
+      "type": "string",
+      "doc": "Deterministic dedup key, e.g. sha256('<event_type>:' + entity_id)"
+    },
+    {
+      "name": "event_type",
+      "type": "string",
+      "doc": "Topic/event name, e.g. press-release.received"
+    },
+    {
+      "name": "event_time",
+      "type": "long",
+      "doc": "Business time in UTC epoch milliseconds; plain long because Flink 1.20 avro-confluent cannot derive TIMESTAMP_LTZ"
+    },
+    {
+      "name": "ingested_at",
+      "type": "long",
+      "doc": "Producer time in UTC epoch milliseconds; plain long"
+    },
+    {
+      "name": "source",
+      "type": "string",
+      "doc": "Producer or system that emitted the event"
+    },
+    {
+      "name": "schema_version",
+      "type": "int",
+      "default": 1
+    },
+    {
+      "name": "payload",
+      "type": {
+        "type": "record",
+        "name": "PromptCandidateCreatedPayload",
+        "fields": [
+          {
+            "name": "candidate_id",
+            "type": "string"
+          },
+          {
+            "name": "prompt_name",
+            "type": "string"
+          },
+          {
+            "name": "candidate_version",
+            "type": "int",
+            "doc": "version the candidate will have (file vN / Langfuse version)"
+          },
+          {
+            "name": "baseline_version",
+            "type": "int",
+            "doc": "version the production label pointed to at creation"
+          },
+          {
+            "name": "created_by",
+            "type": "string",
+            "doc": "user id, or llmops-improvement-engine"
+          },
+          {
+            "name": "created_at",
+            "type": "long",
+            "doc": "UTC epoch milliseconds"
+          },
+          {
+            "name": "issue_id",
+            "type": [
+              "null",
+              "string"
+            ],
+            "default": null,
+            "doc": "recurring issue that motivated the candidate"
+          },
+          {
+            "name": "change_note",
+            "type": [
+              "null",
+              "string"
+            ],
+            "default": null,
+            "doc": "one-line rationale"
+          }
+        ]
+      }
+    }
+  ]
+}
